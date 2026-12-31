@@ -1,0 +1,24 @@
+# 依赖与构建产物
+node_modules/
+dist/
+out/
+release/
+build/
+test/out/
+
+# 日志与临时文件
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+.DS_Store
+Thumbs.db
+desktop.ini
+.env
+.env.*
+
+# 本地打包产物（发布请走 GitHub Releases）
+*.zip
+*.7z
+*.rar
+labeltest-win32-x64/

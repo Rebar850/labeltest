@@ -1,0 +1,19 @@
+# 默认按文本处理；Windows 脚本保持 CRLF，其余文本使用 LF
+* text=auto eol=lf
+*.bat text eol=crlf
+*.cmd text eol=crlf
+*.ps1 text eol=crlf
+
+# 二进制资源
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.webp binary
+*.ico binary
+*.exe binary
+*.dll binary
+
+# LabelShop 模板为 XML 文本
+*.lsdx text eol=lf
+*.xml text eol=lf

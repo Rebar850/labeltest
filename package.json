@@ -1,0 +1,40 @@
+{
+  "name": "labeltest",
+  "productName": "labeltest",
+  "version": "3.6.1",
+  "description": "labeltest — 本地单机标签编辑软件（LabelShop .lsdx 兼容，clean-room 重写）",
+  "main": "main.js",
+  "author": "Rebar850",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Rebar850/labeltest.git"
+  },
+  "homepage": "https://github.com/Rebar850/labeltest#readme",
+  "bugs": {
+    "url": "https://github.com/Rebar850/labeltest/issues"
+  },
+  "keywords": [
+    "labeltest",
+    "label-editor",
+    "label-design",
+    "lsdx",
+    "barcode",
+    "electron",
+    "windows"
+  ],
+  "scripts": {
+    "start": "electron .",
+    "pack": "electron-packager . labeltest --platform=win32 --arch=x64 --out=dist --overwrite --asar --ignore=\"^/(dev|test|dist)\"",
+    "test:smoke": "electron test/smoke.js"
+  },
+  "devDependencies": {
+    "@electron/packager": "^20.3.1",
+    "electron": "^45.7.0",
+    "jsqr": "^1.4.0",
+    "pngjs": "^7.0.0"
+  },
+  "dependencies": {
+    "qrcode-generator": "^2.0.4"
+  }
+}
