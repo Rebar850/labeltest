@@ -1,0 +1,223 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'">
+<title>labeltest</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body data-theme="anime">
+<div id="appBg" aria-hidden="true"><div class="bg-layer" id="bgLayerA"></div><div class="bg-layer" id="bgLayerB"></div></div>
+
+<!-- 顶部工具栏（主工具栏 / 格式栏 / 对齐栏） -->
+<header id="toolbar">
+  <div class="tb-row" id="tbMain">
+    <div class="tb-group">
+      <button class="tbtn" data-cmd="file.new" title="新建标签页 (Ctrl+T / Ctrl+N)">新建</button>
+      <button class="tbtn" data-cmd="file.open" title="打开 (Ctrl+O)">打开</button>
+      <button class="tbtn" id="btnRecent" title="最近打开的文件">最近 ▾</button>
+      <button class="tbtn" data-cmd="file.save" title="保存 (Ctrl+S)">保存</button>
+    </div>
+    <div class="tb-group">
+      <button class="tbtn" data-cmd="file.printPreview" title="打印预览">打印预览</button>
+      <button class="tbtn" data-cmd="file.print" title="打印 (Ctrl+P)">打印</button>
+      <button class="tbtn" data-cmd="file.exportPng" title="导出 PNG 图片">导出PNG</button>
+    </div>
+    <div class="tb-group">
+      <button class="tbtn" id="btnUndo" data-cmd="edit.undo" title="撤消 (Ctrl+Z)">↶ 撤消</button>
+      <button class="tbtn" id="btnRedo" data-cmd="edit.redo" title="恢复 (Ctrl+Y)">↷ 恢复</button>
+    </div>
+    <div class="tb-group">
+      <button class="tbtn" data-cmd="edit.cut" title="剪切 (Ctrl+X)">剪切</button>
+      <button class="tbtn" data-cmd="edit.copy" title="复制 (Ctrl+C)">复制</button>
+      <button class="tbtn" data-cmd="edit.paste" title="粘贴 (Ctrl+V)">粘贴</button>
+      <button class="tbtn" data-cmd="edit.delete" title="删除 (Del)">删除</button>
+    </div>
+    <div class="tb-group">
+      <button class="tbtn" data-cmd="tools.select" title="选取工具">选取</button>
+      <button class="tbtn" data-cmd="tools.text" title="新建文字对象">＋文字</button>
+      <button class="tbtn" data-cmd="tools.barcode" title="新建条码对象">＋条码</button>
+      <button class="tbtn" data-cmd="tools.line" title="新建直线">＋直线</button>
+      <button class="tbtn" data-cmd="tools.rect" title="新建矩形">＋矩形</button>
+      <button class="tbtn" data-cmd="tools.ellipse" title="新建椭圆">＋椭圆</button>
+      <button class="tbtn" data-cmd="tools.picture" title="新建图片">＋图片</button>
+    </div>
+    <div class="tb-group">
+      <button class="tbtn" data-cmd="view.zoomOut" title="缩小 (Ctrl+-)">－</button>
+      <span id="tbZoom" class="tb-zoom">100%</span>
+      <button class="tbtn" data-cmd="view.zoomIn" title="放大 (Ctrl++)">＋</button>
+      <button class="tbtn" data-cmd="view.fit" title="撑满窗口 (Ctrl+Alt+0)">适应</button>
+      <button class="tbtn" data-cmd="file.labelFormat" title="标签格式设置">标签格式</button>
+      <button class="tbtn tbtn-accent" data-cmd="options.appearance" title="设置：界面语言 / 界面主题 / 二次元背景">设置/Settings</button>
+    </div>
+  </div>
+
+  <div class="tb-row" id="tbFormat">
+    <div class="tb-group" id="fmtControls">
+      <select id="fmtFont" title="字体">
+        <option>Verdana</option><option>Arial</option><option>Times New Roman</option><option>Courier New</option>
+        <option>宋体</option><option>黑体</option><option>微软雅黑</option><option>等线</option><option>SimHei</option><option>SimSun</option>
+      </select>
+      <input type="number" id="fmtSize" min="4" max="200" step="0.5" title="字号 (pt)" class="num-s">
+      <button class="tbtn tb-toggle" id="fmtBold" title="粗体"><b>B</b></button>
+      <button class="tbtn tb-toggle" id="fmtItalic" title="斜体"><i>I</i></button>
+      <button class="tbtn tb-toggle" id="fmtUnderline" title="下划线"><u>U</u></button>
+      <button class="tbtn tb-toggle" id="fmtStrike" title="删除线"><s>S</s></button>
+      <input type="color" id="fmtColor" title="颜色" value="#000000">
+      <span class="tb-sep"></span>
+      <button class="tbtn" data-cmd="arrange.group" title="组合 (Ctrl+G)">组合</button>
+      <button class="tbtn" data-cmd="arrange.ungroup" title="取消组合 (Ctrl+U)">取消组合</button>
+      <button class="tbtn" data-cmd="arrange.lock" title="锁定/解锁 (Ctrl+L)">锁定</button>
+      <button class="tbtn" data-cmd="edit.props" title="属性 (Alt+Enter)">属性</button>
+    </div>
+  </div>
+
+  <div class="tb-row" id="tbArrange">
+    <div class="tb-group">
+      <span class="tb-lbl">对齐对象</span>
+      <button class="tbtn" data-cmd="arrange.alignLeft" title="左齐：将选取的对象左边界对齐参考对象">左齐</button>
+      <button class="tbtn" data-cmd="arrange.alignRight" title="右齐：将选取的对象右边界对齐参考对象">右齐</button>
+      <button class="tbtn" data-cmd="arrange.alignTop" title="顶齐：将选取的对象上边界对齐参考对象">顶齐</button>
+      <button class="tbtn" data-cmd="arrange.alignBottom" title="底齐：将选取的对象下边界对齐参考对象">底齐</button>
+      <button class="tbtn" data-cmd="arrange.alignMiddleY" title="垂直中齐：将选取的对象垂直中间点对齐参考对象">垂直中齐</button>
+      <button class="tbtn" data-cmd="arrange.alignCenterX" title="水平中齐：将选取的对象水平中间点对齐参考对象">水平中齐</button>
+    </div>
+    <div class="tb-group">
+      <span class="tb-lbl">旋转</span>
+      <button class="tbtn" data-cmd="arrange.rotLeft" title="左旋 90°：将所有选取的对象逆时针旋转 90°">↺ 90°</button>
+      <button class="tbtn" data-cmd="arrange.rot180" title="旋转 180°">180°</button>
+      <button class="tbtn" data-cmd="arrange.rotRight" title="右旋 90°：将所有选取的对象顺时针旋转 90°">↻ 90°</button>
+    </div>
+    <div class="tb-group">
+      <span class="tb-lbl">对象尺寸</span>
+      <button class="tbtn" data-cmd="arrange.sameW" title="水平同宽：将选取的对象宽度设定为参考对象的宽度">水平同宽</button>
+      <button class="tbtn" data-cmd="arrange.sameH" title="垂直同高：将选取的对象高度设定为参考对象的高度">垂直同高</button>
+      <button class="tbtn" data-cmd="arrange.sameSize" title="水平垂直相同：将选取的对象尺寸设定为参考对象的尺寸">同尺寸</button>
+    </div>
+    <div class="tb-group">
+      <span class="tb-lbl">对象居中</span>
+      <button class="tbtn" data-cmd="arrange.centerH" title="水平居中：将选取的对象水平方向置于打印纸张中间">水平居中</button>
+      <button class="tbtn" data-cmd="arrange.centerV" title="垂直居中：将选取的对象垂直方向置于打印纸张中间">垂直居中</button>
+    </div>
+    <div class="tb-group">
+      <span class="tb-lbl">对象间距</span>
+      <button class="tbtn" data-cmd="arrange.spaceH" title="水平间距相同：将选取的对象水平方向均匀分布">水平分布</button>
+      <button class="tbtn" data-cmd="arrange.spaceV" title="垂直间距相同：将选取的对象垂直方向均匀分布">垂直分布</button>
+    </div>
+    <div class="tb-group">
+      <span class="tb-lbl">对象顺序</span>
+      <button class="tbtn" data-cmd="arrange.front" title="移到最前：将被选取的对象上移到最前面">最前</button>
+      <button class="tbtn" data-cmd="arrange.forward" title="前移：将被选取的对象上移一层">前移</button>
+      <button class="tbtn" data-cmd="arrange.backward" title="后移：将被选取的对象下移一层">后移</button>
+      <button class="tbtn" data-cmd="arrange.backmost" title="移到最后 (Ctrl+B)：将被选取的对象下移到最后面">最后</button>
+    </div>
+    <div class="tb-group">
+      <span class="tb-lbl">标签位置</span>
+      <button class="tbtn" data-cmd="arrange.dockTop" title="对齐纸张顶部：将选取的对象垂直方向置于打印纸张顶部（页面最上方）">顶部</button>
+      <button class="tbtn" data-cmd="arrange.dockLeft" title="对齐纸张左侧：将选取的对象水平方向置于打印纸张左侧（页面最左方）">左侧</button>
+      <button class="tbtn" data-cmd="arrange.dockRight" title="对齐纸张右侧：将选取的对象水平方向置于打印纸张右侧（页面最右方）">右侧</button>
+      <button class="tbtn" data-cmd="arrange.dockBottom" title="对齐纸张底部：将选取的对象垂直方向置于打印纸张底部（页面最下方）">底部</button>
+    </div>
+  </div>
+</header>
+
+<!-- 多标签页标签栏 -->
+<div id="tabBar" class="tab-bar">
+  <div id="tabList" class="tab-list" role="tablist"></div>
+  <button id="tabAdd" class="tab-add" title="新建标签页 (Ctrl+T)">＋</button>
+</div>
+
+<!-- 最近打开的文件菜单 -->
+<div id="recentMenu" class="recent-menu hidden"></div>
+
+<!-- 主体三栏 -->
+<div id="main">
+  <!-- 左栏：标签数据 + 对象列表 -->
+  <aside id="left">
+    <div class="panel-title">标签数据变量</div>
+    <div id="varList" class="panel-body"></div>
+    <div class="panel-title">对象列表</div>
+    <div id="objList" class="panel-body"></div>
+  </aside>
+
+  <!-- 中间：标尺 + 画布 -->
+  <section id="center">
+    <div id="corner"></div>
+    <canvas id="rulerH"></canvas>
+    <canvas id="rulerV"></canvas>
+    <div id="canvasScroll">
+      <div id="canvasHost">
+        <canvas id="cv"></canvas>
+      </div>
+    </div>
+  </section>
+
+  <!-- 右栏：标签格式 + 对象属性 + 文档信息 -->
+  <aside id="right">
+    <div class="panel-title">标签格式</div>
+    <div id="formatPanel" class="panel-body">
+      <div class="fgrid">
+        <label>宽 (mm)</label><input type="number" id="fpW" step="0.1" min="1">
+        <label>高 (mm)</label><input type="number" id="fpH" step="0.1" min="1">
+        <label>列数</label><input type="number" id="fpCols" step="1" min="1">
+        <label>行数</label><input type="number" id="fpRows" step="1" min="1">
+        <label>水平间距</label><input type="number" id="fpColGap" step="0.1" min="0">
+        <label>垂直间距</label><input type="number" id="fpRowGap" step="0.1" min="0">
+        <label>圆角外框</label><input type="checkbox" id="fpCorner" checked>
+        <label>边空 左/上/右/下</label>
+        <div class="m4"><input type="number" id="fpPL" step="0.1"><input type="number" id="fpPT" step="0.1"><input type="number" id="fpPR" step="0.1"><input type="number" id="fpPB" step="0.1"></div>
+      </div>
+      <div id="fpPaperInfo" class="fp-paper"></div>
+      <div class="btn-row"><button class="btn primary" id="fpApply">应用标签格式</button><button class="btn" id="fpOpen">更多设置…</button></div>
+    </div>
+
+    <div class="panel-title">对象属性</div>
+    <div id="propPanel" class="panel-body"></div>
+
+    <div class="panel-title">文档信息</div>
+    <div id="docInfo" class="panel-body"></div>
+  </aside>
+</div>
+
+<!-- 底部状态栏 -->
+<footer id="statusbar">
+  <span id="stLabel">标签: —</span>
+  <span class="st-sep"></span>
+  <span id="stSel">未选中对象</span>
+  <span class="st-sep"></span>
+  <span id="stCursor">X: 0.00  Y: 0.00 mm</span>
+  <span class="spacer"></span>
+  <span id="stDirty" class="st-dirty">已保存</span>
+  <span class="st-sep"></span>
+  <span>缩放 <input type="range" id="zoomRange" min="25" max="400" step="5" value="100"><span id="zoomLabel">100%</span></span>
+</footer>
+
+<!-- 通用模态框 -->
+<div id="modalMask" class="hidden">
+  <div id="modalBox">
+    <div id="modalHead"><span id="modalTitle"></span><button id="modalClose" title="关闭">✕</button></div>
+    <div id="modalBody"></div>
+    <div id="modalFoot"></div>
+  </div>
+</div>
+
+<!-- 拖拽文件打开提示层 -->
+<div id="dropOverlay" class="drop-overlay" aria-hidden="true">
+  <div class="drop-card">
+    <div class="drop-icon">⤓</div>
+    <div class="drop-title">松开鼠标即可打开标签文件</div>
+    <div class="drop-sub">模板 .lsdx / .xml 松手即开为标签页；图片拖到画布内可插入图片对象</div>
+  </div>
+</div>
+
+<!-- 轻提示 -->
+<div id="toast" class="hidden"></div>
+
+<script src="../lib/vendor/qrcode.js"></script>
+<script src="../lib/barcode.js"></script>
+<script src="../lib/lsdx.js"></script>
+<script src="../lib/render.js"></script>
+<script src="i18n.js"></script>
+<script src="editor.js"></script>
+</body>
+</html>
