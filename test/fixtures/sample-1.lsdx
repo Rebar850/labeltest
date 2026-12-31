@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<labelshopdocument version="1.5" tag="Basic" build="2506" date="2026-12-30 10:00:00" sign="00000000000000000000000000000000" docid="11111111-1111-4111-8111-111111111111" fnc="0">
+	<labelform version="1.1">
+		<paper name="40mm×30mm" code="0" brand="0" cate="0" syslabel="0" otype="0" ltype="0" type="0" maxid="31">
+			<paper size="256" atuoset="1" width="4000" height="3000" orientation="1" color="255,255,255" leftoffect="0" topoffect="0"/>
+			<printer ver="2.0" name="Test Printer" dev="Test Printer" dpix="203" dpiy="203" lang="20" set="0" total="1" repeat="1" copy="1" startrecord="1" startlabel="1" npdbr="0" amount="1" dmtype="7" script="" jscript=""/>
+		</paper>
+		<labellayer>
+			<labelformat name="40mm×30mm" uint="0">
+				<page left="100" top="100" right="100" bottom="100" viewrotate="0"/>
+				<label width="4000" height="3000" rows="1" cols="1" rowgap="200" colgap="300" rotation="0"/>
+				<form corner="1" hole="0" holesize="0" order="LTH"/>
+			</labelformat>
+			<labelobjects>
+				<drawobj type="drawtext" id="31" lid="0" name="" tid="" left="400" top="300" right="3600" bottom="2700" rotation="none" style="0" halign="0" valign="0" tpalign="0" tvalign="1" marginl="0" margint="0" marginr="0" marginb="0">
+					<color type="0" mode="1" table="0" change="0" varname="" index="123" colors="#FF0000,#00FF00,#0000FF" col="2" row="2"/>
+					<text type="0" width="0" align="0" cut="0" spactype="0" spacing="0" charextra="0" template="0" templtestr="" circr="0" circradian="0" circstart="0" circtw="0" circway="0"/>
+					<font facename="Verdana" style="0" charset="0" height="1800" width="10000" italic="0" steikeout="0" underline="0" family="34" color="0,0,0" bkcolor="255,255,255"/>
+					<tfri en="false"/>
+				</drawobj>
+			</labelobjects>
+			<objvarlink link=":31,30"/>
+		</labellayer>
+		<variables>
+			<variable type="constant" id="30" name="" shareid="" stid="" data="U0FNUExFIExBQkVMIDE="><limit filled="left" fillchar="0" cutout="right"/><cut/></variable>
+		</variables>
+	</labelform>
+	<database version="2.0" samcol="" search=""/>
+	<pictures/>
+	<printform qty="0" copy="0" enter="0" lbtn="0" mark="0" all="0" srarch="0" goto="0" title=""><items/></printform>
+</labelshopdocument>
