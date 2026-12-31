@@ -234,7 +234,7 @@ app.whenReady().then(async () => {
   check('标签格式对话框英文且无残留中文', /Label Format Settings/.test(r.labelFormat.title) && r.labelFormat.zh.length === 0 && /Paper/.test(r.labelFormat.text), JSON.stringify(r.labelFormat));
   check('系统选项对话框英文且无残留中文', /System Options/.test(r.system.title) && r.system.zh.length === 0, JSON.stringify(r.system));
   check('帮助对话框英文且无残留中文', /Help/.test(r.help.title) && r.help.zh.length === 0 && /Shortcut/.test(r.help.text), JSON.stringify(r.help));
-  check('关于对话框英文且无残留中文（含 v3.6.1）', /About/.test(r.about.title) && r.about.zh.length === 0 && /v3\.6\.1/.test(r.about.text), JSON.stringify(r.about));
+  check('关于对话框英文且无残留中文（含 v3.8.0）', /About/.test(r.about.title) && r.about.zh.length === 0 && /v3\.8\.0/.test(r.about.text), JSON.stringify(r.about));
   check('新建条幅对话框英文且无残留中文', /Banner/.test(r.streamer.title) && r.streamer.zh.length === 0, JSON.stringify(r.streamer));
   check('打印预览对话框英文且无残留中文', /Print Preview/.test(r.printPreview.title) && r.printPreview.zh.length === 0, JSON.stringify(r.printPreview));
 

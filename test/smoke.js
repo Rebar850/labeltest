@@ -174,7 +174,7 @@ app.whenReady().then(async () => {
     const codes = {};
     for (const t of LabelBarcode.TYPES) {
       try {
-        const sample = { code128: '12345678', code39: 'ABC-123', code93: 'ABC-123', codabar: '1234', ean13: '690123456789', ean8: '1234567', upca: '03600029145', itf: '12345678', itf14: '1234567890123', qr: 'HELLO' }[t.id];
+        const sample = { code128: '12345678', code39: 'ABC-123', code93: 'ABC-123', codabar: '1234', ean13: '690123456789', ean8: '1234567', upca: '03600029145', itf: '12345678', itf14: '1234567890123', qr: 'HELLO', pdf417: 'HELLO-123', datamatrix: 'HELLO-123', upce: '01234565', gs1128: '(01)12345678901231' }[t.id];
         const r = LabelBarcode.encode(sample, { btype: t.btype, qrecc: 'M' });
         codes[t.id] = r.kind === '1d' ? r.bits.length : (r.matrix.length + 'x' + r.matrix[0].length);
       } catch (e) { codes[t.id] = 'ERR:' + e.message; }
