@@ -555,3 +555,64 @@ body[data-theme="anime"] #modalBox { background: rgba(255, 248, 252, .96); backd
 
 .recent-menu.hidden { display: none; }
 
+
+/* ---------- v3.7.0 批量数据 / 打印前检查 / 打印校准 ---------- */
+.batch-toolbar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 4px; }
+.batch-source { margin-left: auto; color: var(--text-dim); font-size: 12px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+.batch-sec { margin: 12px 0 6px; font-size: 12px; font-weight: 700; color: var(--text); }
+.batch-map-wrap, .batch-table-wrap { max-height: 190px; overflow: auto; border: 1px solid var(--panel-border); border-radius: 8px; background: color-mix(in srgb, var(--panel) 72%, transparent); }
+.batch-map, .batch-table { width: 100%; border-collapse: collapse; font-size: 12px; }
+.batch-map th, .batch-map td, .batch-table th, .batch-table td { padding: 5px 8px; border-bottom: 1px solid var(--panel-border); text-align: left; vertical-align: middle; white-space: nowrap; }
+.batch-map th, .batch-table th { position: sticky; top: 0; z-index: 1; background: var(--panel); font-weight: 600; }
+.batch-map tr:last-child td, .batch-table tr:last-child td { border-bottom: none; }
+.batch-map select { width: 100%; min-width: 180px; }
+.batch-opts { display: grid; grid-template-columns: 116px minmax(90px, 1fr) 116px minmax(90px, 1fr); gap: 6px 8px; align-items: center; font-size: 12px; }
+.batch-opts label { color: var(--text-dim); }
+.batch-opts select, .batch-opts input { width: 100%; box-sizing: border-box; }
+.batch-preview { display: flex; gap: 14px; align-items: flex-start; }
+.batch-preview-img-wrap { flex: 1 1 auto; min-height: 92px; padding: 10px; border: 1px dashed var(--panel-border); border-radius: 8px; display: flex; align-items: center; justify-content: center; background: repeating-conic-gradient(#e9edf3 0% 25%, #f8fafc 0% 50%) 50% / 14px 14px; overflow: hidden; }
+.batch-preview-img-wrap img { max-width: 100%; max-height: 210px; display: none; box-shadow: 0 2px 10px rgba(0, 0, 0, .18); background: #fff; }
+.batch-preview-side { flex: 0 0 210px; display: flex; flex-direction: column; gap: 4px; font-size: 12px; }
+.batch-preview-side input { width: 100%; box-sizing: border-box; }
+.batch-total { margin-top: 8px; font-size: 12px; font-weight: 700; color: var(--text); }
+.cal-grid { display: grid; grid-template-columns: 110px minmax(0, 1fr) 110px minmax(0, 1fr); gap: 6px 8px; align-items: center; font-size: 12px; }
+.cal-grid label { color: var(--text-dim); }
+.cal-grid input, .cal-grid select { width: 100%; box-sizing: border-box; }
+.check-summary { padding: 9px 12px; margin-bottom: 10px; border-radius: 8px; font-weight: 700; font-size: 13px; border: 1px solid var(--panel-border); }
+.check-summary.ok { color: #15803d; background: rgba(34, 197, 94, .10); border-color: rgba(34, 197, 94, .35); }
+.check-summary.has-warn { color: #92400e; background: rgba(245, 158, 11, .12); border-color: rgba(245, 158, 11, .38); }
+.check-summary.has-error { color: #b91c1c; background: rgba(239, 68, 68, .10); border-color: rgba(239, 68, 68, .35); }
+.check-h { margin: 8px 0 4px; font-size: 12px; font-weight: 700; color: var(--text); }
+.check-list { margin: 0 0 8px; padding: 8px 10px 8px 26px; max-height: 190px; overflow: auto; border: 1px solid var(--panel-border); border-radius: 8px; font-size: 12px; line-height: 1.6; color: var(--text); background: color-mix(in srgb, var(--panel) 72%, transparent); }
+.check-list li { margin: 2px 0; word-break: break-word; }
+
+/* v3.8.0 模板库 / 打印历史 */
+.tpl-top{display:flex;gap:10px;align-items:center;margin-bottom:10px}
+.tpl-search{flex:1;min-width:180px}
+.tpl-cats{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:12px}
+.tpl-cat{border:1px solid var(--line,#d5dce6);background:var(--panel,#fff);color:inherit;border-radius:14px;padding:3px 12px;cursor:pointer;font-size:12px}
+.tpl-cat.active{background:var(--accent,#2b6fd6);color:#fff;border-color:var(--accent,#2b6fd6)}
+.tpl-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:12px;max-height:460px;overflow:auto;padding:2px}
+.tpl-card{border:1px solid var(--line,#d5dce6);border-radius:10px;padding:9px;background:var(--panel,#fff);display:flex;flex-direction:column;gap:5px;min-height:210px}
+.tpl-thumb{height:112px;display:flex;align-items:center;justify-content:center;background:#f5f7fa;border-radius:6px;overflow:hidden;color:#8a94a6;font-size:12px}
+.tpl-thumb img{max-width:100%;max-height:100%;object-fit:contain;background:#fff}
+.tpl-name{font-weight:600;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tpl-meta{display:flex;justify-content:space-between;align-items:center;font-size:11px;color:#7a8496;gap:6px}
+.tpl-tag{background:rgba(43,111,214,.12);color:#2b6fd6;border-radius:8px;padding:1px 7px}
+.tpl-desc{font-size:11px;color:#7a8496;line-height:1.45;height:32px;overflow:hidden}
+.tpl-actions{display:flex;gap:6px;margin-top:auto}
+.tpl-actions .btn{flex:1;padding:4px 8px;font-size:12px}
+.tpl-del{color:#c0392b}
+.tpl-empty{grid-column:1/-1;text-align:center;color:#7a8496;padding:40px 0}
+.hist-head{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:10px;font-size:13px}
+.hist-hint{font-size:11px;color:#7a8496;text-align:right}
+.hist-list{max-height:470px;overflow:auto;display:flex;flex-direction:column;gap:8px}
+.hist-item{display:flex;align-items:center;gap:10px;border:1px solid var(--line,#d5dce6);border-radius:8px;padding:8px;background:var(--panel,#fff)}
+.hist-thumb{width:72px;height:52px;display:flex;align-items:center;justify-content:center;background:#f5f7fa;border-radius:5px;overflow:hidden;flex:0 0 auto;font-size:10px;color:#8a94a6}
+.hist-thumb img{max-width:100%;max-height:100%;object-fit:contain}
+.hist-info{flex:1;min-width:0}
+.hist-name{font-weight:600;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.hist-badge{font-size:10px;font-weight:500;background:rgba(43,111,214,.12);color:#2b6fd6;border-radius:8px;padding:1px 6px;margin-left:4px}
+.hist-meta{font-size:11px;color:#7a8496;margin-top:3px}
+.hist-actions .btn{padding:4px 14px}
+.hist-empty{text-align:center;color:#7a8496;padding:40px 0}

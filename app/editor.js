@@ -42,7 +42,38 @@
   const THEME_SWATCH = { blue: ['#2563eb', '#eef2f7'], dark: ['#3b82f6', '#1b1d22'], silver: ['#64748b', '#e9ebee'], teal: ['#0d9488', '#e8f3f1'], anime: ['#d6336c', '#1a1022'] };
   const UNSUPPORTED_TYPES = { 11: 'PDF417', 12: 'DataMatrix', 13: '汉信码', 14: 'RSS' };
   // 系统选项（对标 LabelShop 标签格式设置·常规：输出非打印对象 / 不选中非打印对象 / 新建对象后自动打开属性页）
-  const DEFAULT_SETTINGS = { outputNoPrint: false, skipNoPrintSelect: false, autoProps: false, lang: 'zh' };
+  const DEFAULT_PRINT_OFFSET = () => ({ active: '__default__', schemes: [{ name: '__default__', x: 0, y: 0 }] });
+  const DEFAULT_SETTINGS = { outputNoPrint: false, skipNoPrintSelect: false, autoProps: false, lang: 'zh', printOffset: DEFAULT_PRINT_OFFSET() };
+  function printSchemeLabel(name) {
+    if (name === '__default__') return tr('默认');
+    return String(name == null ? '' : name);
+  }
+  function normalizePrintOffset(raw) {
+    const src = (raw && typeof raw === 'object') ? raw : {};
+    const schemes = [];
+    const seen = {};
+    (Array.isArray(src.schemes) ? src.schemes : []).forEach((it) => {
+      if (!it || typeof it !== 'object') return;
+      let name = String(it.name == null ? '' : it.name).trim().slice(0, 40);
+      if (!name || name === '默认') name = '__default__'; // 兼容早期默认名
+      let uniq = name, n = 2;
+      while (seen[uniq]) uniq = name + ' (' + (n++) + ')';
+      seen[uniq] = true;
+      let x = Number(it.x), y = Number(it.y);
+      if (!isFinite(x)) x = 0; if (!isFinite(y)) y = 0;
+      schemes.push({ name: uniq, x: clamp(Math.round(x * 10) / 10, -30, 30), y: clamp(Math.round(y * 10) / 10, -30, 30) });
+    });
+    if (!schemes.length) schemes.push({ name: '__default__', x: 0, y: 0 });
+    let active = String(src.active || '').trim();
+    if (active === '默认') active = '__default__';
+    if (!seen[active]) active = schemes[0].name;
+    return { active: active, schemes: schemes };
+  }
+  function activePrintOffset() {
+    const p = normalizePrintOffset(APP && APP.settings ? APP.settings.printOffset : null);
+    for (let i = 0; i < p.schemes.length; i++) if (p.schemes[i].name === p.active) return { x: p.schemes[i].x, y: p.schemes[i].y, name: p.active, label: printSchemeLabel(p.active) };
+    return { x: 0, y: 0, name: p.active, label: printSchemeLabel(p.active) };
+  }
   // 外观设置（壁纸轮播 / 单张背景 / 自定义图片 / 不透明度 / 模糊）。背景图只在“二次元·花火”主题显示，不进入画布/打印/导出。
   const BG_HANABI = 'assets/bg-hanabi.jpg';
   const BG_BUILTINS = [
@@ -81,6 +112,7 @@
     if (['carousel', 'hanabi', 'custom', 'none'].indexOf(ap.background) < 0) ap.background = 'carousel';
     out.appearance = ap;
     out.lang = raw.lang === 'en' ? 'en' : 'zh'; // 默认中文
+    out.printOffset = normalizePrintOffset(raw.printOffset);
     return out;
   }
   function saveSettings() { try { localStorage.setItem('labeltest.settings', JSON.stringify(S.settings)); } catch (_) {} }
@@ -259,7 +291,9 @@
     const st = {
       doc: null, docName: '未命名.lsdx', path: null, savedXml: '', selected: [], dirty: false,
       zoomPct: 100, showBorder: true, showGrid: false, showObjInfo: false, showRulers: true,
-      viewRotate: 0, mode: 'select', drag: null, marquee: null, lastSnap: null
+      viewRotate: 0, mode: 'select', drag: null, marquee: null, lastSnap: null,
+      batch: window.LabelBatch ? window.LabelBatch.defaultBatch() : { fileName: '', headers: [], rows: [], mapping: {}, serialStart: 1, serialStep: 1, serialPad: 4, copiesCol: '', copiesPerRow: 1, previewRow: 0 },
+      batchSidecarLoaded: false
     };
     Object.defineProperties(st, {
       settings: { get() { return APP.settings; }, set(v) { APP.settings = v; }, enumerable: true },
@@ -1427,6 +1461,906 @@
   }
 
   // ============================================================
+  // 9.5 批量数据 / 打印前检查 / 打印校准（v3.7.0）
+  // ============================================================
+  function ensureBatch() {
+    if (!S.batch || typeof S.batch !== 'object') S.batch = window.LabelBatch ? window.LabelBatch.defaultBatch() : { fileName: '', headers: [], rows: [], mapping: {}, serialStart: 1, serialStep: 1, serialPad: 4, copiesCol: '', copiesPerRow: 1, previewRow: 0 };
+    else if (window.LabelBatch) S.batch = window.LabelBatch.normalizeBatch(S.batch);
+    return S.batch;
+  }
+  function objTypeName(type) {
+    return ({ drawtext: '文字', drawbarcode: '条码', drawline: '直线', drawrect: '矩形', drawellipse: '椭圆', drawpicture: '图片' })[type] || '对象';
+  }
+  function batchDocVars(doc) {
+    doc = doc || S.doc;
+    const link = doc.linkMap();
+    const byVar = {};
+    doc.objects().forEach((o) => {
+      const vid = link[String(o.id)];
+      if (vid != null) { if (!byVar[vid]) byVar[vid] = []; byVar[vid].push(o); }
+    });
+    return doc.varEls().map((v) => {
+      const id = String(v.getAttribute('id'));
+      const objs = byVar[id] || [];
+      let name = String(v.getAttribute('name') || '').trim();
+      if (!name && objs.length) {
+        const o = objs[0];
+        name = String(o.el.getAttribute('name') || '').trim() || (objTypeName(o.type) + ' #' + o.id);
+      }
+      if (!name) name = '变量 #' + id;
+      return { id: id, name: name, linked: objs.length > 0, objects: objs.map((o) => o.id), type: objs.length ? objs[0].type : '' };
+    });
+  }
+  function batchVarLabel(doc, vid) {
+    const vs = batchDocVars(doc);
+    for (let i = 0; i < vs.length; i++) if (String(vs[i].id) === String(vid)) {
+      const v = vs[i];
+      return '变量 #' + v.id + (v.linked ? ' · ' + objTypeName(v.type) + ' #' + v.objects[0] : '') + ' · ' + v.name;
+    }
+    return '变量 #' + vid;
+  }
+  function batchColumns() {
+    const b = ensureBatch();
+    const out = b.headers.map((h) => ({ key: h, label: h, virtual: false }));
+    window.LabelBatch.VIRTUAL_FIELDS.forEach((f) => out.push({ key: f.key, label: f.label + '（虚拟列）', virtual: true }));
+    return out;
+  }
+  function sidecarPathOf(p) {
+    return String(p || '').replace(/\.(lsdx|xml)$/i, '') + '.lsdx.data.json';
+  }
+  async function loadBatchSidecarForState(p, st) {
+    if (!p || !st || !window.LabelBatch) return;
+    let res = null;
+    try { res = await lt.readFile(sidecarPathOf(p)); } catch (_) { res = null; }
+    if (!res || !res.ok) return;
+    try {
+      const bind = JSON.parse(res.data);
+      if (!bind || typeof bind !== 'object') return;
+      if ((!st.batch || !st.batch.headers || !st.batch.headers.length) && Array.isArray(bind.headers)) {
+        st.batch = window.LabelBatch.normalizeBatch(st.batch || {});
+        st.batch.headers = bind.headers.map(String);
+        st.batch.fileName = String(bind.dataFile || '');
+      }
+      st.batch = window.LabelBatch.applyBinding(st.batch, bind);
+      st.batchSidecarLoaded = true;
+    } catch (err) { console.warn('批量数据映射文件解析失败', err); }
+  }
+  function batchDecodeBase64(b64) {
+    const bin = atob(String(b64 || ''));
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    return bytes;
+  }
+  async function importBatchFileDialog() {
+    const paths = await lt.openDialog({
+      title: '导入批量数据',
+      multi: false,
+      filters: [
+        { name: 'CSV / TSV 数据文件 (*.csv, *.tsv, *.txt)', extensions: ['csv', 'tsv', 'txt'] },
+        { name: '所有文件', extensions: ['*'] }
+      ]
+    });
+    if (!paths || !paths.length) return false;
+    const p = paths[0];
+    let res = null;
+    try { res = await lt.readFileBase64(p); } catch (err) { res = { ok: false, error: err && err.message || String(err) }; }
+    if (!res || !res.ok) { toast('读取数据文件失败：' + ((res && res.error) || '未知错误'), true); return false; }
+    let parsed;
+    try {
+      const text = window.LabelBatch.decodeBytes(batchDecodeBase64(res.data));
+      parsed = window.LabelBatch.parseDelimited(text);
+    } catch (err) { toast('CSV 解析失败：' + (err.message || err), true); return false; }
+    if (!parsed.headers.length) { toast('数据文件为空或没有表头', true); return false; }
+    if (!parsed.rows.length) { toast('数据文件只有表头，没有数据行', true); return false; }
+    if (parsed.rows.length > 5000) { toast('数据行过多（当前 ' + parsed.rows.length + ' 行，上限 5000 行）', true); return false; }
+    const old = ensureBatch();
+    const headersChanged = old.headers.length !== parsed.headers.length || old.headers.some((h, i) => h !== parsed.headers[i]);
+    const next = window.LabelBatch.defaultBatch();
+    next.fileName = baseName(p);
+    next.headers = parsed.headers;
+    next.rows = parsed.rows;
+    next.serialStart = old.serialStart; next.serialStep = old.serialStep; next.serialPad = old.serialPad;
+    next.copiesPerRow = old.copiesPerRow; next.copiesCol = headersChanged ? '' : old.copiesCol;
+    next.mapping = headersChanged ? {} : Object.assign({}, old.mapping || {});
+    next.previewRow = 0;
+    S.batch = window.LabelBatch.normalizeBatch(next);
+    toast('已导入 ' + parsed.headers.length + ' 列 / ' + parsed.rows.length + ' 行：' + baseName(p));
+    return true;
+  }
+  async function saveBatchSidecar() {
+    const b = ensureBatch();
+    if (!S.path) { toast('请先保存模板文件，再保存数据映射', true); return false; }
+    const hasMap = Object.keys(b.mapping || {}).some((k) => !!b.mapping[k]);
+    if (!hasMap) { toast('尚未映射任何字段，没有可保存的映射', true); return false; }
+    if (!window.LabelBatch) return false;
+    const binding = window.LabelBatch.exportBinding(b, S.doc);
+    const p = sidecarPathOf(S.path);
+    const res = await lt.writeFile(p, JSON.stringify(binding, null, 2));
+    if (!res || !res.ok) { toast('保存映射失败：' + ((res && res.error) || '未知错误'), true); return false; }
+    toast('数据映射已保存：' + p);
+    return true;
+  }
+  function collectDocIssues(doc, opts) {
+    opts = opts || {};
+    const geometry = opts.geometry !== false;
+    const values = opts.values !== false;
+    const errors = [], warnings = [];
+    doc = doc || S.doc;
+    const size = doc.labelSize ? doc.labelSize() : { w: 0, h: 0 };
+    const printMode = !S.settings.outputNoPrint;
+    if (geometry && (!size || !(size.w > 0) || !(size.h > 0))) {
+      errors.push({ level: 'error', text: '标签尺寸无效' });
+      return { errors: errors, warnings: warnings };
+    }
+    const objs = doc.objects();
+    objs.forEach((o) => {
+      const noprint = o.el.getAttribute('noprint') === '1';
+      if (geometry && (!noprint || printMode)) {
+        const b = LabelRender.boxOf(o.el);
+        const rot = LabelRender.parseRotation(o.el) || 0;
+        let l = b.left, t = b.top, r = b.right, bt = b.bottom;
+        if (rot) {
+          const cx = (b.left + b.right) / 2, cy = (b.top + b.bottom) / 2;
+          const rad = rot * Math.PI / 180, ac = Math.abs(Math.cos(rad)), as = Math.abs(Math.sin(rad));
+          const rw = b.w * ac + b.h * as, rh = b.w * as + b.h * ac;
+          l = cx - rw / 2; r = cx + rw / 2; t = cy - rh / 2; bt = cy + rh / 2;
+        }
+        const eps = 1;
+        if (l < -eps || t < -eps || r > size.w + eps || bt > size.h + eps) {
+          const where = [];
+          if (l < -eps) where.push('左');
+          if (t < -eps) where.push('上');
+          if (r > size.w + eps) where.push('右');
+          if (bt > size.h + eps) where.push('下');
+          warnings.push({ level: 'warning', code: 'bounds', text: '对象 #' + o.id + ' 超出标签范围（' + where.join('/') + '），标签 ' + (size.w / 100).toFixed(1) + ' × ' + (size.h / 100).toFixed(1) + ' mm' });
+        }
+      }
+      if (!values) return;
+      const vid = doc.varIdOfObj(o.id);
+      if (vid == null) return;
+      const rawText = String(doc.varText(vid) || '');
+      if (o.type === 'drawtext') {
+        if (!rawText.trim()) warnings.push({ level: 'warning', code: 'empty-text', text: '对象 #' + o.id + ' 文字内容为空（变量 #' + vid + '）' });
+      } else if (o.type === 'drawbarcode') {
+        const bar = o.el.getElementsByTagName('barcode')[0];
+        if (!bar) return;
+        let text = rawText.replace(/[\r\n]+/g, '');
+        if (attr(bar, 'templet', '0') === '1' && attr(bar, 'templtestr', '')) text = LabelBarcode.formatTemplate(attr(bar, 'templtestr', ''), text);
+        if (!text.length) { errors.push({ level: 'error', code: 'empty-barcode', text: '条码 #' + o.id + ' 内容为空（变量 #' + vid + '）' }); return; }
+        let qrecc = attr(bar, 'qrecc', '');
+        if (!qrecc) {
+          const opt2 = o.el.getElementsByTagName('baroption2')[0];
+          const qn = opt2 ? parseInt(attr(opt2, 'qrecc', '1'), 10) : 1;
+          qrecc = ['L', 'M', 'Q', 'H'][isNaN(qn) ? 1 : clamp(qn, 0, 3)];
+        }
+        try {
+          LabelBarcode.encode(text, { btype: attr(bar, 'btype', '2'), radio: parseFloat(attr(bar, 'radio', '300')) || 300, qrecc });
+        } catch (err) {
+          errors.push({ level: 'error', code: 'bad-barcode', text: '条码 #' + o.id + '：' + (err.message || String(err)) });
+        }
+      }
+    });
+    return { errors: errors, warnings: warnings };
+  }
+  function collectBatchIssues(doc, batch) {
+    const errors = [], warnings = [];
+    doc = doc || S.doc;
+    const b = window.LabelBatch ? window.LabelBatch.normalizeBatch(batch) : batch;
+    if (!b || !b.rows || !b.rows.length) {
+      errors.push({ level: 'error', code: 'no-data', text: '尚未导入批量数据' });
+      return { errors: errors, warnings: warnings };
+    }
+    const vars = batchDocVars(doc);
+    const linkedVars = vars.filter((v) => v.linked);
+    const mappedKeys = Object.keys(b.mapping || {}).filter((vid) => !!b.mapping[vid]).map((vid) => b.mapping[vid]);
+    if (!mappedKeys.length) errors.push({ level: 'error', code: 'no-map', text: '尚未映射任何字段' });
+    linkedVars.forEach((v) => {
+      if (!b.mapping || !b.mapping[v.id]) errors.push({ level: 'error', code: 'unmapped', text: '变量 #' + v.id + '（对象 #' + v.objects[0] + '）尚未映射数据列' });
+    });
+    linkedVars.forEach((v) => {
+      const key = b.mapping ? b.mapping[v.id] : '';
+      if (!key) return;
+      if (!window.LabelBatch.VIRTUAL_FIELDS.some((f) => f.key === key) && b.headers.indexOf(key) < 0) {
+        errors.push({ level: 'error', code: 'missing-col', text: '数据列 “' + key + '” 不存在' });
+      }
+    });
+    if (b.copiesCol && b.headers.indexOf(b.copiesCol) < 0) {
+      errors.push({ level: 'error', code: 'missing-copies-col', text: '份数列 “' + b.copiesCol + '” 不存在' });
+    }
+    // 对象越界与标签尺寸：与数据行无关，只检查一次
+    const geo = collectDocIssues(doc, { geometry: true, values: false });
+    geo.errors.forEach((it) => errors.push(it));
+    geo.warnings.forEach((it) => warnings.push(it));
+    const templateXml = doc.serialize();
+    const showBorder = S.showBorder;
+    for (let i = 0; i < b.rows.length; i++) {
+      if (errors.length >= 80) break;
+      if (b.copiesCol) {
+        const n = window.LabelBatch.rowCopies(b, i);
+        if (n == null) errors.push({ level: 'error', code: 'bad-copies', row: i, text: '份数 “' + window.LabelBatch.sourceValue(b, i, b.copiesCol, window.LabelBatch.formatDate()) + '” 不是 1–999 的整数' });
+      }
+      let rowDoc = null;
+      try {
+        rowDoc = LabelLSDX.parse(templateXml, S.docName);
+        window.LabelBatch.applyRow(rowDoc, b, i, window.LabelBatch.formatDate());
+      } catch (err) {
+        errors.push({ level: 'error', code: 'row-parse', row: i, text: '生成数据行失败：' + (err.message || err) });
+        continue;
+      }
+      const chk = collectDocIssues(rowDoc, { geometry: false, values: true });
+      chk.errors.forEach((it) => { if (errors.length < 80) { it.row = i; errors.push(it); } });
+      chk.warnings.forEach((it) => { if (warnings.length < 80) { it.row = i; warnings.push(it); } });
+    }
+    if (errors.length >= 80) errors.push({ level: 'error', code: 'too-many', text: '问题过多，仅显示前 80 条，请先修正后重新检查' });
+    if (warnings.length >= 80) warnings.push({ level: 'warning', code: 'too-many', text: '问题过多，仅显示前 80 条' });
+    return { errors: errors, warnings: warnings };
+  }
+  function formatIssue(it) {
+    const text = tr(it && it.text || '');
+    if (it && it.row != null) return (currentLang() === 'en' ? ('Row ' + (it.row + 1) + ': ') : ('第 ' + (it.row + 1) + ' 行：')) + text;
+    return text;
+  }
+  function issueListHtml(list) {
+    return '<ul class="check-list">' + (list || []).map((it) => '<li>' + esc(formatIssue(it)) + '</li>').join('') + '</ul>';
+  }
+  function openCheckDialog(opt) {
+    opt = opt || {};
+    const errors = opt.errors || [], warnings = opt.warnings || [];
+    if (!errors.length && !warnings.length && typeof opt.onContinue === 'function') { opt.onContinue(); return; }
+    let body = '<div class="check-summary ' + (errors.length ? 'has-error' : (warnings.length ? 'has-warn' : 'ok')) + '">'
+      + (errors.length || warnings.length
+        ? '发现 ' + errors.length + ' 个错误，' + warnings.length + ' 个警告'
+        : '检查通过，未发现问题') + '</div>';
+    if (errors.length) body += '<div class="check-h">错误（必须先修复）</div>' + issueListHtml(errors);
+    if (warnings.length) body += '<div class="check-h">警告（可继续）</div>' + issueListHtml(warnings);
+    if (opt.note) body += '<div class="dlg-tip">' + esc(opt.note) + '</div>';
+    const buttons = [];
+    if (errors.length) {
+      buttons.push({ label: '返回修改', primary: true });
+    } else if (typeof opt.onContinue === 'function') {
+      buttons.push({ label: opt.continueLabel || '仍然继续', primary: true, onClick: async () => {
+        closeModal();
+        await opt.onContinue();
+        return false;
+      } });
+      buttons.push({ label: '返回修改' });
+    } else {
+      buttons.push({ label: '关闭', primary: true });
+    }
+    openModal({ title: opt.title || '打印前检查', bodyHtml: body, width: 640, buttons: buttons });
+  }
+
+  async function refreshBatchPreview() {
+    const img = $('batchPreviewImg');
+    const b = ensureBatch();
+    if (!img) return;
+    if (!b.rows.length) {
+      img.removeAttribute('src');
+      img.style.display = 'none';
+      return;
+    }
+    let idx = clamp(parseInt(b.previewRow, 10) || 0, 0, b.rows.length - 1);
+    b.previewRow = idx;
+    const seq = (batchPreviewSeq = (batchPreviewSeq || 0) + 1);
+    try {
+      const rowDoc = LabelLSDX.parse(S.doc.serialize(), S.docName);
+      window.LabelBatch.applyRow(rowDoc, b, idx, window.LabelBatch.formatDate());
+      await LabelRender.loadImages(rowDoc);
+      if (seq !== batchPreviewSeq || !img.isConnected) return;
+      const c = LabelRender.renderToCanvas(rowDoc, 0.1, { sheet: true, printMode: !S.settings.outputNoPrint, showBorder: S.showBorder });
+      img.src = c.toDataURL('image/png');
+      img.style.display = 'block';
+    } catch (err) {
+      if (seq === batchPreviewSeq && img.isConnected) { img.style.display = 'none'; }
+      console.warn('批量数据行预览失败', err);
+    }
+  }
+  let batchPreviewSeq = 0;
+
+  function openBatchDataDialog() {
+    const b = ensureBatch();
+    const vars = batchDocVars(S.doc).filter((v) => v.linked);
+    const cols = batchColumns();
+    const hasData = b.rows.length > 0;
+    const mappingRows = vars.length ? vars.map((v) => {
+      const cur = (b.mapping && b.mapping[v.id]) || '';
+      const optHtml = ['<option value="">（不映射）</option>'].concat(cols.map((c) => {
+        const sel = String(c.key) === String(cur) ? ' selected' : '';
+        const noI18n = c.virtual ? '' : ' data-no-i18n';
+        return '<option value="' + esc(c.key) + '"' + sel + noI18n + '>' + esc(c.label) + '</option>';
+      })).join('');
+      return '<tr><td>' + esc(tr('变量')) + ' #' + v.id + ' · ' + esc(tr(objTypeName(v.type))) + ' #' + v.objects[0] + ' · <span data-no-i18n>' + esc(v.name) + '</span></td>'
+        + '<td><select class="batch-map-sel" data-vid="' + esc(v.id) + '">' + optHtml + '</select></td></tr>';
+    }).join('') : '<tr><td colspan="2" class="dlg-tip">当前模板没有已关联对象的变量。请先添加文字或条码对象。</td></tr>';
+    const previewHead = b.headers.map((h) => '<th data-no-i18n>' + esc(h) + '</th>').join('');
+    const previewRows = b.rows.slice(0, 8).map((r, i) => '<tr><td>' + (i + 1) + '</td>' + r.map((cell) => '<td data-no-i18n>' + esc(cell) + '</td>').join('') + '</tr>').join('');
+    const copiesColOpts = ['<option value="">（不按列，使用每行份数）</option>'].concat(b.headers.map((h) => '<option value="' + esc(h) + '"' + (b.copiesCol === h ? ' selected' : '') + ' data-no-i18n>' + esc(h) + '</option>')).join('');
+    const totalPages = window.LabelBatch.totalPages(b);
+    const sourceInfo = b.fileName
+      ? '数据文件：<span data-no-i18n>' + esc(b.fileName) + '</span>' + (hasData ? ' · ' + b.rows.length + ' 行 × ' + b.headers.length + ' 列' : ' · 已载入映射，等待重新导入数据')
+      : '尚未导入批量数据';
+    const previewTip = hasData ? '预览仅用于查看当前数据行的效果，不会修改模板内容。' : '导入 CSV/TSV 后，将第一行作为表头；支持 UTF-8 与 GBK/GB18030 编码。';
+    const body = '<div class="batch-toolbar">'
+      + '<button class="btn primary" id="batchImport" type="button">导入 CSV/TSV…</button>'
+      + '<button class="btn" id="batchSaveMap" type="button">保存映射</button>'
+      + '<button class="btn danger" id="batchClear" type="button">清除数据</button>'
+      + '<span class="batch-source">' + sourceInfo + '</span></div>'
+      + '<div class="batch-sec">字段映射</div>'
+      + '<div class="batch-map-wrap"><table class="batch-map"><thead><tr><th>模板变量 / 对象</th><th>对应数据列</th></tr></thead><tbody>' + mappingRows + '</tbody></table></div>'
+      + '<div class="batch-sec">批量选项</div>'
+      + '<div class="batch-opts">'
+      + '<label>序列号起始</label><input type="number" id="batchSerialStart" step="1" value="' + Number(b.serialStart) + '">'
+      + '<label>序列号步长</label><input type="number" id="batchSerialStep" step="1" value="' + Number(b.serialStep) + '">'
+      + '<label>序列号补零位数</label><input type="number" id="batchSerialPad" min="0" max="12" step="1" value="' + Number(b.serialPad) + '">'
+      + '<label>每行份数</label><input type="number" id="batchCopies" min="1" max="999" step="1" value="' + Number(b.copiesPerRow) + '">'
+      + '<label>份数列（可选）</label><select id="batchCopiesCol">' + copiesColOpts + '</select>'
+      + '</div>'
+      + '<div class="dlg-tip">虚拟列：行号（从 1 开始）、日期（今天 YYYY-MM-DD）、序列号（按上方起始/步长/补零生成）。份数列优先于“每行份数”。</div>'
+      + (hasData ? '<div class="batch-sec">数据预览（前 8 行）</div><div class="batch-table-wrap"><table class="batch-table"><thead><tr><th>行</th>' + previewHead + '</tr></thead><tbody>' + previewRows + '</tbody></table></div>' : '')
+      + '<div class="batch-sec">当前行效果预览</div>'
+      + '<div class="batch-preview"><div class="batch-preview-img-wrap"><img id="batchPreviewImg" alt="预览"></div>'
+      + '<div class="batch-preview-side"><label>预览行号（1–' + Math.max(1, b.rows.length) + '）</label><input type="number" id="batchPreviewRow" min="1" max="' + Math.max(1, b.rows.length) + '" step="1" value="' + (hasData ? (b.previewRow + 1) : 1) + '"' + (hasData ? '' : ' disabled') + '>'
+      + '<div class="dlg-tip">' + previewTip + '</div>'
+      + '<div class="batch-total" id="batchTotal">' + (hasData ? (totalPages == null ? '份数存在非法值，请检查份数列' : ('预计总页数：' + totalPages)) : '预计总页数：0') + '</div></div></div>';
+    openModal({
+      title: '批量数据与打印', bodyHtml: body, width: 860,
+      onReady: () => {
+        const refreshTotal = () => {
+          const el = $('batchTotal');
+          if (!el) return;
+          const cur = ensureBatch();
+          if (!cur.rows.length) { el.textContent = '预计总页数：0'; return; }
+          const n = window.LabelBatch.totalPages(cur);
+          el.textContent = n == null ? '份数存在非法值，请检查份数列' : ('预计总页数：' + n);
+        };
+        const imp = $('batchImport');
+        if (imp) imp.addEventListener('click', async () => {
+          const ok = await importBatchFileDialog();
+          if (ok) openBatchDataDialog();
+        });
+        const sv = $('batchSaveMap');
+        if (sv) sv.addEventListener('click', () => { saveBatchSidecar(); });
+        const cl = $('batchClear');
+        if (cl) cl.addEventListener('click', () => {
+          S.batch = window.LabelBatch.defaultBatch();
+          toast('已清除批量数据');
+          openBatchDataDialog();
+        });
+        document.querySelectorAll('.batch-map-sel').forEach((sel) => {
+          sel.addEventListener('change', () => {
+            const cur = ensureBatch();
+            const vid = sel.getAttribute('data-vid');
+            if (sel.value) cur.mapping[vid] = sel.value; else delete cur.mapping[vid];
+            refreshBatchPreview();
+          });
+        });
+        const bindNum = (id, key, min, max) => {
+          const el = $(id);
+          if (!el) return;
+          el.addEventListener('change', () => {
+            const cur = ensureBatch();
+            let v = parseInt(el.value, 10);
+            if (!isFinite(v)) v = key === 'serialStep' ? 1 : (key === 'serialStart' ? 1 : 0);
+            cur[key] = clamp(v, min, max);
+            el.value = cur[key];
+            refreshBatchPreview();
+          });
+        };
+        bindNum('batchSerialStart', 'serialStart', -999999999, 999999999);
+        bindNum('batchSerialStep', 'serialStep', -999999, 999999);
+        bindNum('batchSerialPad', 'serialPad', 0, 12);
+        bindNum('batchCopies', 'copiesPerRow', 1, 999);
+        const cc = $('batchCopiesCol');
+        if (cc) cc.addEventListener('change', () => { ensureBatch().copiesCol = cc.value || ''; refreshTotal(); refreshBatchPreview(); });
+        const rowIn = $('batchPreviewRow');
+        if (rowIn) rowIn.addEventListener('change', () => {
+          const cur = ensureBatch();
+          if (!cur.rows.length) return;
+          let v = parseInt(rowIn.value, 10);
+          if (!isFinite(v)) v = 1;
+          v = clamp(v, 1, cur.rows.length);
+          rowIn.value = v;
+          cur.previewRow = v - 1;
+          refreshBatchPreview();
+        });
+        refreshBatchPreview();
+      },
+      buttons: [
+        { label: '打印前检查', keepOpen: true, onClick: () => { closeModal(); cmdBatchCheck(); return false; } },
+        { label: '批量打印…', primary: true, keepOpen: true, onClick: () => { closeModal(); cmdBatchPrint(); return false; } },
+        { label: '关闭' }
+      ]
+    });
+  }
+  function cmdBatchCheck() {
+    const chk = collectBatchIssues(S.doc, S.batch);
+    openCheckDialog({ title: '打印前检查', errors: chk.errors, warnings: chk.warnings });
+  }
+  function cmdPrintCheck() {
+    const b = ensureBatch();
+    if (b.rows.length && Object.keys(b.mapping || {}).some((k) => !!b.mapping[k])) {
+      const chk = collectBatchIssues(S.doc, b);
+      openCheckDialog({ title: '打印前检查', errors: chk.errors, warnings: chk.warnings, note: '当前标签页已载入批量数据，以上为全部数据行的检查结果。' });
+    } else {
+      const chk = collectDocIssues(S.doc, { geometry: true, values: true });
+      openCheckDialog({ title: '打印前检查', errors: chk.errors, warnings: chk.warnings });
+    }
+  }
+  async function openBatchPrintConfirm() {
+    const b = ensureBatch();
+    if (!b.rows || !b.rows.length) { toast('尚未导入批量数据', true); return; }
+    const total = window.LabelBatch.totalPages(b);
+    if (total == null || total < 1) { toast('份数存在非法值，请检查份数列', true); return; }
+    if (total > 2000) { toast('总页数 ' + total + ' 超过上限 2000，请减少数据行或份数', true); return; }
+    const offset = activePrintOffset();
+    const en = currentLang() === 'en';
+    const l1 = en
+      ? ('Generates one label per row for all ' + b.rows.length + ' rows using the current template, merged into a single print job.')
+      : ('将按当前模板为 ' + b.rows.length + ' 行数据分别生成标签，并合并为一个打印任务。');
+    const l2 = (en ? 'Estimated total pages: ' : '预计总页数：') + total;
+    const l3 = (en ? 'Print calibration offset: ' : '打印校准偏移：') + 'X ' + offset.x.toFixed(1) + ' mm / Y ' + offset.y.toFixed(1) + ' mm' + (en ? ' (profile: ' : '（方案：') + (offset.label || offset.name) + (en ? ')' : '）');
+    const l4 = en ? 'Applies to system printing only; does not change the template or affect PNG / PDF export.' : '只影响系统打印，不会写入模板，也不影响 PNG / PDF 导出。';
+    const body = '<div class="dlg-tip" style="line-height:1.9">' + esc(l1) + '<br>' + esc(l2) + '<br>' + esc(l3) + '<br>' + esc(l4) + '</div>';
+    openModal({
+      title: '批量打印', bodyHtml: body, width: 520,
+      buttons: [
+        { label: '开始打印', primary: true, keepOpen: true, onClick: async () => { closeModal(); await doBatchPrintNow(); return false; } },
+        { label: '取消' }
+      ]
+    });
+  }
+  function cmdBatchPrint() {
+    const chk = collectBatchIssues(S.doc, S.batch);
+    if (chk.errors.length || chk.warnings.length) {
+      openCheckDialog({ title: '打印前检查', errors: chk.errors, warnings: chk.warnings, continueLabel: '仍然打印', onContinue: openBatchPrintConfirm });
+      return;
+    }
+    openBatchPrintConfirm();
+  }
+  async function buildBatchPagesFor(doc, b, opts) {
+    opts = opts || {};
+    const rows = b.rows.length;
+    const templateXml = doc.serialize();
+    const si = LabelRender.sheetInfo(doc);
+    const wMm = si.w / 100, hMm = si.h / 100;
+    const printMode = opts.printMode != null ? !!opts.printMode : !S.settings.outputNoPrint;
+    const showBorder = opts.showBorder != null ? !!opts.showBorder : S.showBorder;
+    const pages = [];
+    const dateText = window.LabelBatch.formatDate();
+    for (let i = 0; i < rows; i++) {
+      const rowDoc = LabelLSDX.parse(templateXml, doc.fileName || S.docName);
+      window.LabelBatch.applyRow(rowDoc, b, i, dateText);
+      await LabelRender.loadImages(rowDoc);
+      const c = LabelRender.renderToCanvas(rowDoc, 0.11811, { sheet: true, printMode: printMode, showBorder: showBorder });
+      const url = c.toDataURL('image/png');
+      const n = window.LabelBatch.rowCopies(b, i) || 1;
+      for (let k = 0; k < n; k++) pages.push(url);
+      if (pages.length > 2000) break;
+    }
+    return { pages: pages, widthMm: wMm, heightMm: hMm };
+  }
+  async function buildBatchPages(b) { return buildBatchPagesFor(S.doc, b); }
+  async function doBatchPrintNow() {
+    const b = ensureBatch();
+    const rows = b.rows.length;
+    const total = window.LabelBatch.totalPages(b);
+    if (!rows || total == null || total < 1) { toast('批量数据无效，无法打印', true); return; }
+    toast('正在生成批量打印页面…');
+    try {
+      const plan = await buildBatchPages(b);
+      if (plan.pages.length > 2000) { toast('总页数超过上限 2000，已取消打印', true); return; }
+      const o = buildPrintHtml({ pages: plan.pages, widthMm: plan.widthMm, heightMm: plan.heightMm });
+      const res = await lt.printHtml({ html: o.html, widthMm: o.widthMm, heightMm: o.heightMm });
+      if (res.ok) {
+        toast('批量打印任务已提交（共 ' + plan.pages.length + ' 页）');
+        try { await recordPrintHistory('batch', { pages: plan.pages.length, widthMm: plan.widthMm, heightMm: plan.heightMm, thumbUrl: plan.pages[0], batch: b }); } catch (_) {}
+      }
+      else toast('打印未完成：' + (res.error || '已取消或无可用打印机'), true);
+    } catch (err) {
+      console.error(err);
+      toast('批量打印失败：' + (err && err.message || err), true);
+    }
+  }
+  COMMANDS['tools.batch'] = openBatchDataDialog;
+  COMMANDS['tools.printCheck'] = cmdPrintCheck;
+  COMMANDS['tools.templates'] = function () { openTemplateLibraryDialog(); };
+  COMMANDS['tools.history'] = function () { openPrintHistoryDialog(); };
+
+  // ============================================================
+  // 9.6 模板库 / 打印历史与重打（v3.8.0）
+  // ============================================================
+  function tplPlace(doc, id, l, t, r, b) {
+    doc.setObjAttr(id, 'left', String(l)); doc.setObjAttr(id, 'top', String(t));
+    doc.setObjAttr(id, 'right', String(r)); doc.setObjAttr(id, 'bottom', String(b));
+    return id;
+  }
+  function tplText(doc, l, t, r, b, text, ptHeight, color) {
+    const id = doc.addText(0, 0);
+    tplPlace(doc, id, l, t, r, b);
+    if (ptHeight) doc.setChildAttr(id, 'font', 'height', String(ptHeight));
+    if (color) doc.setChildAttr(id, 'font', 'color', color);
+    const vid = doc.varIdOfObj(id);
+    if (vid) doc.setVarText(vid, text);
+    return id;
+  }
+  function tplBarcode(doc, l, t, r, b, text, high, btype) {
+    const id = doc.addBarcode(0, 0);
+    tplPlace(doc, id, l, t, r, b);
+    doc.setChildAttr(id, 'barcode', 'btype', String(btype || 2));
+    doc.setChildAttr(id, 'barcode', 'high', String(high || Math.max(250, (b - t) - 490)));
+    doc.setChildAttr(id, 'barcode', 'barwidth', '985');
+    doc.setChildAttr(id, 'barcode', 'readable', '3');
+    doc.setChildAttr(id, 'barcode', 'ready', '100');
+    const vid = doc.varIdOfObj(id);
+    if (vid) doc.setVarText(vid, text);
+    return id;
+  }
+  const BUILTIN_TEMPLATES = [
+    { key: 'product-50x30', name: '产品标签 50×30', nameEn: 'Product Label 50×30', category: '产品', categoryEn: 'Product', desc: '产品名称 + 规格批次 + Code 128 条码', descEn: 'Product name, spec/batch and a Code 128 barcode', w: 5000, h: 3000,
+      build(doc) {
+        tplBarcode(doc, 260, 220, 4740, 1440, 'SKU-001', 650, 2);
+        tplText(doc, 260, 1660, 4740, 2280, '产品名称', 1150);
+        tplText(doc, 260, 2350, 4740, 2820, '规格 / 批次', 720, '90,90,90');
+      } },
+    { key: 'logistics-100x100', name: '物流发货标签 100×100', nameEn: 'Shipping Label 100×100', category: '物流', categoryEn: 'Logistics', desc: '收发信息 + 运单条码 + 订单二维码', descEn: 'Recipient info, tracking barcode and order QR code', w: 10000, h: 10000,
+      build(doc) {
+        tplText(doc, 500, 350, 9500, 1050, '物流发货标签', 1250);
+        tplBarcode(doc, 600, 1350, 9400, 3350, 'SF1234567890', 1500, 2);
+        tplText(doc, 600, 3650, 9400, 4450, '收件人：张三  电话：13800000000', 900);
+        tplText(doc, 600, 4550, 9400, 5350, '地址：上海市浦东新区示例路 88 号', 820);
+        tplBarcode(doc, 700, 6200, 3300, 8800, 'HELLO-001', 0, 10);
+        tplText(doc, 3700, 6500, 9400, 7300, '订单号：SO-2026-0001', 800);
+        tplText(doc, 3700, 7550, 9400, 8300, '件数：1 / 1', 760, '90,90,90');
+      } },
+    { key: 'price-40x20', name: '价格标签 40×20', nameEn: 'Price Label 40×20', category: '零售', categoryEn: 'Retail', desc: '特价大字价格标签', descEn: 'Large-price retail shelf label', w: 4000, h: 2000,
+      build(doc) {
+        tplText(doc, 250, 220, 1800, 820, '特价', 1050);
+        tplText(doc, 220, 760, 3550, 1700, '9.90', 2350);
+        tplText(doc, 2650, 300, 3800, 780, '元 / 件', 720, '90,90,90');
+      } },
+    { key: 'shelf-70x30', name: '货位库位标签 70×30', nameEn: 'Shelf Location 70×30', category: '仓储', categoryEn: 'Warehouse', desc: '库位大字编号 + 条码', descEn: 'Large location code and barcode', w: 7000, h: 3000,
+      build(doc) {
+        tplText(doc, 300, 220, 6700, 1100, 'A-01-02', 1700);
+        tplBarcode(doc, 400, 1220, 6600, 2240, 'A-01-02', 520, 2);
+        tplText(doc, 400, 2320, 6600, 2780, '货位 / 库位', 700, '90,90,90');
+      } },
+    { key: 'name-60x20', name: '姓名贴 60×20', nameEn: 'Name Badge 60×20', category: '办公', categoryEn: 'Office', desc: '姓名 + 部门工位 + 二维码', descEn: 'Name, department/desk and QR code', w: 6000, h: 2000,
+      build(doc) {
+        tplText(doc, 300, 230, 4300, 1120, '张三', 1450);
+        tplText(doc, 300, 1180, 4450, 1700, '市场部 · 工位 A12', 780, '90,90,90');
+        tplBarcode(doc, 4650, 280, 5750, 1720, 'HELLO-001', 0, 10);
+      } },
+    { key: 'qr-40x40', name: '二维码标签 40×40', nameEn: 'QR Code Label 40×40', category: '通用', categoryEn: 'General', desc: '二维码 + 说明与序列号', descEn: 'QR code with caption and serial number', w: 4000, h: 4000,
+      build(doc) {
+        tplBarcode(doc, 1250, 250, 2750, 2350, 'HELLO-001', 0, 10);
+        tplText(doc, 300, 2500, 3700, 3150, '扫码查看详情', 950);
+        tplText(doc, 300, 3200, 3700, 3720, '序列号 SN-0001', 650, '90,90,90');
+      } }
+  ];
+  function buildBuiltinTemplate(key) {
+    const def = BUILTIN_TEMPLATES.find((t) => t.key === key);
+    if (!def) return null;
+    const doc = LabelLSDX.create(def.w, def.h);
+    try { def.build(doc); } catch (err) { console.error('builtin template build failed', key, err); }
+    const nm = currentLang() === 'en' ? (def.nameEn || def.name) : def.name;
+    return { doc: doc, name: nm + '.lsdx' };
+  }
+  function templateThumb(doc) {
+    try {
+      const si = LabelRender.sheetInfo(doc);
+      const sc = Math.min(0.12, 240 / Math.max(si.w, si.h, 1));
+      const c = LabelRender.renderToCanvas(doc, sc, { sheet: true, printMode: true, showBorder: true });
+      return c.toDataURL('image/png');
+    } catch (err) { return ''; }
+  }
+  async function openTemplateLibraryDialog() {
+    let userList = [];
+    try { const r = await lt.listTemplates(); if (r && r.ok) userList = r.list || []; } catch (_) {}
+    let activeCat = '全部';
+    let query = '';
+    let entries = [];
+    const thumbs = {};
+    const en = currentLang() === 'en';
+    const cats = [
+      { k: '全部', l: en ? 'All' : '全部' }, { k: '产品', l: en ? 'Product' : '产品' }, { k: '物流', l: en ? 'Logistics' : '物流' },
+      { k: '零售', l: en ? 'Retail' : '零售' }, { k: '仓储', l: en ? 'Warehouse' : '仓储' }, { k: '办公', l: en ? 'Office' : '办公' },
+      { k: '通用', l: en ? 'General' : '通用' }, { k: '我的模板', l: en ? 'My Templates' : '我的模板' }
+    ];
+    const body = '<div class="tpl-top">'
+      + '<button class="btn" id="tplSaveCurrent">' + (en ? 'Save Current Label as Template' : '保存当前标签为模板') + '</button>'
+      + '<input id="tplSearch" class="tpl-search" placeholder="' + (en ? 'Search template name / category / description' : '搜索模板名称 / 分类 / 说明') + '">'
+      + '</div>'
+      + '<div class="tpl-cats" id="tplCats">' + cats.map((c) => '<button class="tpl-cat' + (c.k === activeCat ? ' active' : '') + '" data-cat="' + esc(c.k) + '">' + esc(c.l) + '</button>').join('') + '</div>'
+      + '<div class="tpl-grid" id="tplGrid"><div class="tpl-empty">' + (en ? 'Loading templates…' : '正在加载模板…') + '</div></div>'
+      + '<div class="dlg-tip" style="margin-top:10px">' + (en ? 'Built-in templates open as a new label tab; My Templates are stored in the local user data folder and can be deleted at any time.' : '内置模板直接打开为新标签页；我的模板保存在本机用户数据目录，可随时删除。') + '</div>';
+    openModal({
+      title: '模板库', bodyHtml: body, width: 900,
+      buttons: [{ label: '关闭', primary: true }],
+      onReady: () => {
+        const search = $('tplSearch');
+        if (search) search.addEventListener('input', () => { query = String(search.value || '').trim().toLowerCase(); renderCards(); });
+        const box = $('tplCats');
+        if (box) box.addEventListener('click', (e) => {
+          const b = e.target && e.target.closest ? e.target.closest('.tpl-cat') : null;
+          if (!b) return;
+          activeCat = b.dataset.cat || '全部';
+          box.querySelectorAll('.tpl-cat').forEach((x) => x.classList.toggle('active', x.dataset.cat === activeCat));
+          renderCards();
+        });
+        const saveBtn = $('tplSaveCurrent');
+        if (saveBtn) saveBtn.addEventListener('click', openSaveTemplatePrompt);
+        renderCards();
+      }
+    });
+    function collectEntries() {
+      const list = [];
+      const isEn = currentLang() === 'en';
+      BUILTIN_TEMPLATES.forEach((t) => list.push({
+        type: 'builtin', key: t.key,
+        name: isEn ? (t.nameEn || t.name) : t.name,
+        category: isEn ? (t.categoryEn || t.category) : t.category,
+        rawCategory: t.category,
+        desc: isEn ? (t.descEn || t.desc) : t.desc,
+        dims: (t.w / 100).toFixed(0) + ' × ' + (t.h / 100).toFixed(0) + ' mm'
+      }));
+      userList.forEach((u) => list.push({
+        type: 'user', fileName: u.fileName, name: u.name, category: isEn ? 'My Templates' : '我的模板', rawCategory: '我的模板',
+        desc: (isEn ? 'Saved ' : '保存于 ') + new Date(u.updatedAt || Date.now()).toLocaleString(), dims: '', updatedAt: u.updatedAt || 0
+      }));
+      return list;
+    }
+    async function ensureThumb(entry) {
+      const key = entry.type + ':' + (entry.key || entry.fileName);
+      if (thumbs[key] != null) return thumbs[key];
+      let doc = null;
+      if (entry.type === 'builtin') {
+        const b = buildBuiltinTemplate(entry.key); doc = b && b.doc;
+      } else {
+        try { const r = await lt.readTemplate(entry.fileName); if (r && r.ok) doc = LabelLSDX.parse(r.data, entry.name + '.lsdx'); } catch (_) {}
+      }
+      if (doc) {
+        const si = LabelRender.sheetInfo(doc);
+        entry.dims = (si.cellW / 100).toFixed(0) + ' × ' + (si.cellH / 100).toFixed(0) + ' mm';
+        thumbs[key] = templateThumb(doc);
+      } else thumbs[key] = '';
+      return thumbs[key];
+    }
+    async function renderCards() {
+      const grid = $('tplGrid');
+      if (!grid) return;
+      let all = collectEntries();
+      entries = all.filter((e) => {
+        if (activeCat === '我的模板') { if (e.type !== 'user') return false; }
+        else if (activeCat !== '全部' && e.rawCategory !== activeCat) return false;
+        if (!query) return true;
+        return (e.name + ' ' + e.category + ' ' + (e.desc || '')).toLowerCase().indexOf(query) >= 0;
+      });
+      if (!entries.length) { const en2 = currentLang() === 'en'; grid.innerHTML = '<div class="tpl-empty">' + (en2 ? 'No matching templates' : '没有匹配的模板') + '</div>'; return; }
+      grid.innerHTML = entries.map((e, i) => {
+        const key = e.type + ':' + (e.key || e.fileName);
+        const th = thumbs[key] != null ? thumbs[key] : '';
+        return '<div class="tpl-card" data-idx="' + i + '">'
+          + '<div class="tpl-thumb">' + (th ? '<img src="' + th + '" alt="">' : '<span>加载中…</span>') + '</div>'
+          + '<div class="tpl-name" title="' + esc(e.name) + '">' + esc(e.name) + '</div>'
+          + '<div class="tpl-meta"><span class="tpl-tag">' + esc(e.category) + '</span><span>' + esc(e.dims || '') + '</span></div>'
+          + '<div class="tpl-desc" title="' + esc(e.desc || '') + '">' + esc(e.desc || '') + '</div>'
+          + '<div class="tpl-actions"><button class="btn tpl-open" data-idx="' + i + '">打开</button>'
+          + (e.type === 'user' ? '<button class="btn tpl-del" data-idx="' + i + '">删除</button>' : '')
+          + '</div></div>';
+      }).join('');
+      grid.querySelectorAll('.tpl-open').forEach((b) => b.addEventListener('click', () => openEntry(entries[Number(b.dataset.idx)])));
+      grid.querySelectorAll('.tpl-del').forEach((b) => b.addEventListener('click', () => deleteEntry(entries[Number(b.dataset.idx)])));
+      for (let i = 0; i < entries.length; i++) {
+        const e = entries[i];
+        const key = e.type + ':' + (e.key || e.fileName);
+        if (thumbs[key] == null) {
+          ensureThumb(e).then((url) => {
+            const card = grid.querySelector('.tpl-card[data-idx="' + i + '"] .tpl-thumb');
+            const meta = grid.querySelector('.tpl-card[data-idx="' + i + '"] .tpl-meta span:last-child');
+            if (card && url) card.innerHTML = '<img src="' + url + '" alt="">';
+            else if (card) card.innerHTML = '<span>无预览</span>';
+            if (meta && e.dims) meta.textContent = e.dims;
+          });
+        }
+      }
+    }
+    async function openEntry(entry) {
+      if (!entry) return;
+      let doc = null, name = entry.name + '.lsdx';
+      if (entry.type === 'builtin') {
+        const b = buildBuiltinTemplate(entry.key); if (b) { doc = b.doc; name = b.name; }
+      } else {
+        try {
+          const r = await lt.readTemplate(entry.fileName);
+          if (r && r.ok) doc = LabelLSDX.parse(r.data, name);
+          else { toast('打开模板失败：' + ((r && r.error) || ''), true); return; }
+        } catch (err) { toast('打开模板失败：' + (err.message || err), true); return; }
+      }
+      if (!doc) return;
+      closeModal();
+      addTab(doc, name, null, { fit: true, savedXml: '' });
+      toast('已从模板库打开：' + entry.name);
+    }
+    async function deleteEntry(entry) {
+      if (!entry || entry.type !== 'user') return;
+      const r = await confirmDialog('删除模板', '确定删除我的模板“' + esc(entry.name) + '”吗？此操作不可撤销。', [{ label: '删除', primary: true, danger: true }, { label: '取消' }]);
+      if (r !== 0) return;
+      try { await lt.deleteTemplate(entry.fileName); } catch (_) {}
+      try { const res = await lt.listTemplates(); userList = res && res.ok ? res.list || [] : []; } catch (_) {}
+      openTemplateLibraryDialog();
+      toast('已删除模板：' + entry.name);
+    }
+    function openSaveTemplatePrompt() {
+      const defName = (S.docName || '我的模板').replace(/\.lsdx$/i, '');
+      openModal({
+        title: '保存为模板', width: 460,
+        bodyHtml: '<div class="dlg-grid"><label>模板名称</label><input id="tplSaveName" maxlength="60" value="' + esc(defName) + '"></div><div class="dlg-tip">将把当前标签页的模板（不含批量数据）保存到本机“我的模板”。同名模板会自动追加编号，不会覆盖已有模板。</div>',
+        buttons: [
+          { label: '保存', primary: true, keepOpen: true, onClick: async () => {
+              const name = String(($('tplSaveName') && $('tplSaveName').value) || '').trim();
+              if (!name) { toast('模板名称不能为空', true); return false; }
+              try {
+                const r = await lt.saveTemplate({ xml: S.doc.serialize(), name: name });
+                if (!r || !r.ok) { toast('保存模板失败：' + ((r && r.error) || ''), true); return false; }
+                closeModal();
+                openTemplateLibraryDialog();
+                toast('已保存到我的模板：' + (r.name || name));
+              } catch (err) { toast('保存模板失败：' + (err.message || err), true); return false; }
+              return false;
+            } },
+          { label: '取消' }
+        ]
+      });
+      setTimeout(() => { const inp = $('tplSaveName'); if (inp) { inp.focus(); inp.select(); } }, 30);
+    }
+  }
+
+  // ---------- 打印历史 / 重打 ----------
+  const PRINT_HISTORY_KEY = 'labeltest.printHistory';
+  const PRINT_HISTORY_MAX = 20;
+  function loadPrintHistory() {
+    try {
+      const raw = localStorage.getItem(PRINT_HISTORY_KEY);
+      const arr = raw ? JSON.parse(raw) : [];
+      return Array.isArray(arr) ? arr.filter((x) => x && x.id && x.xml) : [];
+    } catch (_) { return []; }
+  }
+  function savePrintHistory(list) {
+    let arr = (list || []).slice(0, PRINT_HISTORY_MAX);
+    while (arr.length) {
+      try { localStorage.setItem(PRINT_HISTORY_KEY, JSON.stringify(arr)); return true; }
+      catch (_) { arr.pop(); }
+    }
+    try { localStorage.removeItem(PRINT_HISTORY_KEY); } catch (_) {}
+    return false;
+  }
+  function clearPrintHistory() { try { localStorage.removeItem(PRINT_HISTORY_KEY); } catch (_) {} }
+  function shrinkDataUrl(url, maxW) {
+    return new Promise((resolve) => {
+      if (!url) { resolve(''); return; }
+      try {
+        const img = new Image();
+        img.onload = () => {
+          try {
+            const ratio = Math.min(1, (maxW || 180) / Math.max(1, img.naturalWidth || img.width));
+            const w = Math.max(1, Math.round((img.naturalWidth || img.width) * ratio));
+            const h = Math.max(1, Math.round((img.naturalHeight || img.height) * ratio));
+            const c = document.createElement('canvas'); c.width = w; c.height = h;
+            const x = c.getContext('2d'); x.fillStyle = '#ffffff'; x.fillRect(0, 0, w, h); x.drawImage(img, 0, 0, w, h);
+            resolve(c.toDataURL('image/jpeg', 0.72));
+          } catch (_) { resolve(''); }
+        };
+        img.onerror = () => resolve('');
+        img.src = url;
+      } catch (_) { resolve(''); }
+    });
+  }
+  async function currentDocThumb() {
+    try {
+      const si = LabelRender.sheetInfo(S.doc);
+      const sc = Math.min(0.11811, 220 / Math.max(si.w, si.h, 1));
+      const c = LabelRender.renderToCanvas(S.doc, sc, { sheet: true, printMode: true, showBorder: S.showBorder });
+      return await shrinkDataUrl(c.toDataURL('image/png'), 180);
+    } catch (_) { return ''; }
+  }
+  async function recordPrintHistory(kind, info) {
+    info = info || {};
+    const thumb = await shrinkDataUrl(info.thumbUrl || '', 180);
+    const batch = kind === 'batch' && info.batch ? window.LabelBatch.normalizeBatch(info.batch) : null;
+    const canBatch = !!(batch && batch.rows.length <= 500);
+    const rec = {
+      id: 'h' + Date.now() + Math.random().toString(36).slice(2, 7),
+      time: Date.now(),
+      kind: kind === 'batch' ? 'batch' : 'label',
+      name: S.docName || '未命名.lsdx',
+      pages: Math.max(1, parseInt(info.pages, 10) || 1),
+      widthMm: Number(info.widthMm) || 0,
+      heightMm: Number(info.heightMm) || 0,
+      thumb: thumb || '',
+      xml: S.doc.serialize(),
+      copies: Math.max(1, parseInt(info.copies, 10) || 1),
+      singleCopy: Math.max(1, parseInt(info.singleCopy, 10) || 1),
+      showBorder: !!info.showBorder,
+      batch: canBatch ? batch : null,
+      reprintable: kind === 'batch' ? canBatch : true
+    };
+    const list = loadPrintHistory();
+    list.unshift(rec);
+    savePrintHistory(list);
+    return rec;
+  }
+  async function buildHistoryReprint(id) {
+    const rec = loadPrintHistory().find((r) => r.id === id);
+    if (!rec) throw new Error('历史记录不存在');
+    if (rec.kind === 'batch' && !rec.batch) throw new Error('该批量记录未保存完整数据，无法重打');
+    let doc;
+    try { doc = LabelLSDX.parse(rec.xml, rec.name); } catch (err) { throw new Error('模板解析失败：' + (err.message || err)); }
+    await LabelRender.loadImages(doc);
+    if (rec.kind === 'batch') {
+      const b = window.LabelBatch.normalizeBatch(rec.batch);
+      const chk = collectBatchIssues(doc, b);
+      if (chk.errors.length) throw new Error('数据检查未通过：' + formatIssue(chk.errors[0]));
+      const plan = await buildBatchPagesFor(doc, b, { printMode: true, showBorder: rec.showBorder });
+      if (plan.pages.length > 2000) throw new Error('总页数超过上限 2000');
+      const o = buildPrintHtml({ pages: plan.pages, widthMm: plan.widthMm, heightMm: plan.heightMm });
+      return { rec: rec, o: o };
+    }
+    const chk = collectDocIssues(doc, { geometry: true, values: true });
+    if (chk.errors.length) throw new Error('检查未通过：' + formatIssue(chk.errors[0]));
+    const o = buildPrintHtml({ doc: doc, copies: rec.copies || 1, singleCopy: rec.singleCopy || 1, showBorder: rec.showBorder, printMode: true });
+    return { rec: rec, o: o };
+  }
+  async function reprintHistory(id) {
+    try {
+      toast('正在准备重打…');
+      const out = await buildHistoryReprint(id);
+      const res = await lt.printHtml({ html: out.o.html, widthMm: out.o.widthMm, heightMm: out.o.heightMm });
+      if (res && res.ok) toast('重打任务已提交（共 ' + out.o.copies + ' 页）');
+      else toast('重打未完成：' + ((res && res.error) || '已取消或无可用打印机'), true);
+    } catch (err) {
+      toast('重打失败：' + (err.message || err), true);
+    }
+  }
+  function openPrintHistoryDialog() {
+    const body = '<div class="hist-head"><span id="histCount"></span><span class="hist-hint">本机仅保留最近 20 次打印记录；重打会复用当时的模板与批量数据，并按当前校准偏移发送到系统打印。</span></div><div id="histList" class="hist-list"></div>';
+    openModal({
+      title: '打印历史', bodyHtml: body, width: 760,
+      buttons: [
+        { label: '清空历史', keepOpen: true, onClick: () => { clearPrintHistory(); renderHistory(); toast('已清空打印历史'); return false; } },
+        { label: '关闭', primary: true }
+      ],
+      onReady: () => renderHistory()
+    });
+    function renderHistory() {
+      const list = loadPrintHistory();
+      const cnt = $('histCount'), box = $('histList');
+      if (cnt) cnt.textContent = '共 ' + list.length + ' 条记录';
+      if (!box) return;
+      if (!list.length) { box.innerHTML = '<div class="hist-empty">暂无打印记录</div>'; return; }
+      box.innerHTML = list.map((rec) => {
+        const en = currentLang() === 'en';
+        const d = new Date(rec.time || Date.now());
+        const ts = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0') + ' ' + String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
+        const kindTxt = en ? (rec.kind === 'batch' ? 'Batch print' : 'Label print') : (rec.kind === 'batch' ? '批量打印' : '标签打印');
+        const size = (rec.widthMm ? Number(rec.widthMm).toFixed(1) : '') + (rec.heightMm ? ' × ' + Number(rec.heightMm).toFixed(1) + ' mm' : '');
+        const pagesTxt = en ? (rec.pages + (Number(rec.pages) === 1 ? ' page' : ' pages')) : (rec.pages + ' 页');
+        return '<div class="hist-item" data-id="' + esc(rec.id) + '">'
+          + '<div class="hist-thumb">' + (rec.thumb ? '<img src="' + rec.thumb + '" alt="">' : '<span>' + (en ? 'No preview' : '无预览') + '</span>') + '</div>'
+          + '<div class="hist-info"><div class="hist-name">' + esc(rec.name || '') + ' <span class="hist-badge">' + kindTxt + '</span></div>'
+          + '<div class="hist-meta">' + esc(ts) + ' · ' + esc(pagesTxt) + (size ? ' · ' + esc(size) : '') + '</div></div>'
+          + '<div class="hist-actions"><button class="btn hist-reprint" data-id="' + esc(rec.id) + '"' + (rec.reprintable === false ? ' disabled title="' + (en ? 'Data was not saved; cannot reprint' : '数据未保存，无法重打') + '"' : '') + '>' + (en ? 'Reprint' : '重打') + '</button></div>'
+          + '</div>';
+      }).join('');
+      box.querySelectorAll('.hist-reprint').forEach((b) => b.addEventListener('click', async () => {
+        const id = b.dataset.id;
+        if (b.disabled) return;
+        closeModal();
+        await reprintHistory(id);
+      }));
+    }
+  }
+
+  // ============================================================
   // 10. 文件操作 / 多标签页 / 最近文件 / 自动保存
   // ============================================================
   const RECENT_KEY = 'labeltest.recent';
@@ -1670,6 +2604,7 @@
         fitView();
         rememberRecent(p); rememberLastDir(p);
         scheduleAutosave();
+        await loadBatchSidecarForState(p, S);
         if (!opts.silent) toast('已打开：' + baseName(p));
         return { ok: true, tabId: tid };
       }
@@ -1677,6 +2612,7 @@
       setMode('select');
       rememberRecent(p); rememberLastDir(p);
       scheduleAutosave();
+      await loadBatchSidecarForState(p, tab.state);
       if (!opts.silent) toast('已打开：' + baseName(p));
       return { ok: true, tabId: tab.id };
     } catch (err) {
@@ -1994,25 +2930,37 @@
   // ---------- 导出 / 打印 ----------
   function buildPrintHtml(opts) {
     opts = opts || {};
+    const doc = opts.doc || S.doc;
     const copies = clamp(parseInt(opts.copies || 1, 10) || 1, 1, 999);
     const singleCopy = clamp(parseInt(opts.singleCopy || 1, 10) || 1, 1, 99); // 单签拷贝
     const showBorder = opts.showBorder != null ? !!opts.showBorder : S.showBorder;
-    const printMode = !S.settings.outputNoPrint; // 系统选项·输出非打印对象
-    const si = LabelRender.sheetInfo(S.doc);
-    const wMm = si.w / 100, hMm = si.h / 100;
-    const c = LabelRender.renderToCanvas(S.doc, 0.11811, { sheet: true, printMode: printMode, showBorder: showBorder });
-    const dataUrl = c.toDataURL('image/png');
-    const total = copies * singleCopy;
+    const printMode = opts.printMode != null ? !!opts.printMode : !S.settings.outputNoPrint; // 系统选项·输出非打印对象
+    const si = LabelRender.sheetInfo(doc);
+    const wMm = opts.widthMm != null ? Number(opts.widthMm) : si.w / 100;
+    const hMm = opts.heightMm != null ? Number(opts.heightMm) : si.h / 100;
+    let pageList;
+    if (Array.isArray(opts.pages)) {
+      pageList = opts.pages.slice();
+    } else {
+      const c = LabelRender.renderToCanvas(doc, 0.11811, { sheet: true, printMode: printMode, showBorder: showBorder });
+      const dataUrl = c.toDataURL('image/png');
+      const total = copies * singleCopy;
+      pageList = [];
+      for (let i = 0; i < total; i++) pageList.push(dataUrl);
+    }
+    // 打印校准偏移：只作用于系统打印（默认），PDF 导出传 offset:false 不应用
+    const off = opts.offset === false ? { x: 0, y: 0 } : activePrintOffset();
+    const offCss = (off.x || off.y) ? ('left:' + off.x.toFixed(2) + 'mm;top:' + off.y.toFixed(2) + 'mm;') : 'left:0;top:0;';
     let pages = '';
-    for (let i = 0; i < total; i++) pages += '<div class="pg"><img src="' + dataUrl + '"></div>';
+    for (let i = 0; i < pageList.length; i++) pages += '<div class="pg"><img style="' + offCss + '" src="' + pageList[i] + '"></div>';
     const html = '<!DOCTYPE html><html><head><meta charset="utf-8"><title>labeltest print</title><style>'
       + '@page{size:' + wMm.toFixed(2) + 'mm ' + hMm.toFixed(2) + 'mm;margin:0}'
       + 'html,body{margin:0;padding:0;background:#fff}'
-      + '.pg{page-break-after:always;width:' + wMm.toFixed(2) + 'mm;height:' + hMm.toFixed(2) + 'mm;overflow:hidden}'
+      + '.pg{position:relative;page-break-after:always;width:' + wMm.toFixed(2) + 'mm;height:' + hMm.toFixed(2) + 'mm;overflow:hidden}'
       + '.pg:last-child{page-break-after:auto}'
-      + '.pg img{display:block;width:' + wMm.toFixed(2) + 'mm;height:' + hMm.toFixed(2) + 'mm}'
+      + '.pg img{position:absolute;display:block;width:' + wMm.toFixed(2) + 'mm;height:' + hMm.toFixed(2) + 'mm}'
       + '</style></head><body>' + pages + '</body></html>';
-    return { html, widthMm: wMm, heightMm: hMm, copies: total, singleCopy };
+    return { html, widthMm: wMm, heightMm: hMm, copies: pageList.length, singleCopy };
   }
   async function cmdExportPng() {
     await LabelRender.loadImages(S.doc);
@@ -2027,22 +2975,44 @@
     toast('已导出 PNG：' + p + '（' + (si.w / 100).toFixed(1) + ' × ' + (si.h / 100).toFixed(1) + ' mm @300dpi）');
   }
   async function cmdExportPdf() {
-    await LabelRender.loadImages(S.doc);
-    const o = buildPrintHtml({ copies: 1 });
-    const def = joinPath(S.path ? dirOf(S.path) : lastDir(), S.docName.replace(/\.[^.]+$/, '') + '.pdf');
-    const p = await lt.saveDialog({ title: '导出 PDF', defaultPath: def, filters: [{ name: 'PDF 文档', extensions: ['pdf'] }] });
-    if (!p) return;
-    const res = await lt.exportPdf({ html: o.html, widthMm: o.widthMm, heightMm: o.heightMm, filePath: /\.pdf$/i.test(p) ? p : p + '.pdf' });
-    if (!res.ok) return toast('导出失败：' + res.error, true);
-    toast('已导出 PDF：' + res.filePath);
+    const doExport = async () => {
+      await LabelRender.loadImages(S.doc);
+      const o = buildPrintHtml({ copies: 1, offset: false });
+      const def = joinPath(S.path ? dirOf(S.path) : lastDir(), S.docName.replace(/\.[^.]+$/, '') + '.pdf');
+      const p = await lt.saveDialog({ title: '导出 PDF', defaultPath: def, filters: [{ name: 'PDF 文档', extensions: ['pdf'] }] });
+      if (!p) return;
+      const res = await lt.exportPdf({ html: o.html, widthMm: o.widthMm, heightMm: o.heightMm, filePath: /\.pdf$/i.test(p) ? p : p + '.pdf' });
+      if (!res.ok) return toast('导出失败：' + res.error, true);
+      toast('已导出 PDF：' + res.filePath);
+    };
+    const chk = collectDocIssues(S.doc, { geometry: true, values: true });
+    if (chk.errors.length || chk.warnings.length) {
+      openCheckDialog({ title: '打印前检查', errors: chk.errors, warnings: chk.warnings, continueLabel: '仍然导出', onContinue: doExport });
+      return;
+    }
+    await doExport();
   }
   async function cmdPrint() {
     await LabelRender.loadImages(S.doc);
-    const o = buildPrintHtml({ copies: 1 });
-    toast('正在打开打印对话框…');
-    const res = await lt.printHtml({ html: o.html, widthMm: o.widthMm, heightMm: o.heightMm });
-    if (res.ok) toast('打印任务已提交');
-    else toast('打印未完成：' + (res.error || '已取消或无可用打印机'), true);
+    const doPrint = async () => {
+      const o = buildPrintHtml({ copies: 1 });
+      toast('正在打开打印对话框…');
+      const res = await lt.printHtml({ html: o.html, widthMm: o.widthMm, heightMm: o.heightMm });
+      if (res.ok) {
+        toast('打印任务已提交');
+        try {
+          const th = await currentDocThumb();
+          await recordPrintHistory('label', { pages: o.copies, widthMm: o.widthMm, heightMm: o.heightMm, thumbUrl: th, copies: 1, singleCopy: 1, showBorder: S.showBorder });
+        } catch (_) {}
+      }
+      else toast('打印未完成：' + (res.error || '已取消或无可用打印机'), true);
+    };
+    const chk = collectDocIssues(S.doc, { geometry: true, values: true });
+    if (chk.errors.length || chk.warnings.length) {
+      openCheckDialog({ title: '打印前检查', errors: chk.errors, warnings: chk.warnings, continueLabel: '仍然打印', onContinue: doPrint });
+      return;
+    }
+    await doPrint();
   }
   async function cmdPrintPreview() {
     await LabelRender.loadImages(S.doc);
@@ -2067,11 +3037,25 @@
             const copies = clamp(parseInt($('pvCopies').value, 10) || 1, 1, 999);
             const singleCopy = clamp(parseInt($('pvSingle').value, 10) || 1, 1, 99);
             const showBorder = $('pvBorder').checked;
+            const doPrint = async () => {
+              const o = buildPrintHtml({ copies, singleCopy, showBorder });
+              const res = await lt.printHtml({ html: o.html, widthMm: o.widthMm, heightMm: o.heightMm });
+              if (res.ok) {
+                toast('打印任务已提交（共 ' + o.copies + ' 页）');
+                try {
+                  const th = await currentDocThumb();
+                  await recordPrintHistory('label', { pages: o.copies, widthMm: o.widthMm, heightMm: o.heightMm, thumbUrl: th, copies: copies, singleCopy: singleCopy, showBorder: showBorder });
+                } catch (_) {}
+              }
+              else toast('打印未完成：' + (res.error || '已取消或无可用打印机'), true);
+            };
             closeModal();
-            const o = buildPrintHtml({ copies, singleCopy, showBorder });
-            const res = await lt.printHtml({ html: o.html, widthMm: o.widthMm, heightMm: o.heightMm });
-            if (res.ok) toast('打印任务已提交（共 ' + o.copies + ' 页）');
-            else toast('打印未完成：' + (res.error || '已取消或无可用打印机'), true);
+            const chk = collectDocIssues(S.doc, { geometry: true, values: true });
+            if (chk.errors.length || chk.warnings.length) {
+              openCheckDialog({ title: '打印前检查', errors: chk.errors, warnings: chk.warnings, continueLabel: '仍然打印', onContinue: doPrint });
+              return false;
+            }
+            await doPrint();
             return false;
           } },
         { label: '关闭' }
@@ -2858,17 +3842,96 @@
   // ---------- 系统选项 ----------
   function openSystemOptionsDialog() {
     const st = S.settings;
+    let po = normalizePrintOffset(JSON.parse(JSON.stringify(st.printOffset || DEFAULT_PRINT_OFFSET())));
+    const schemeOpts = () => po.schemes.map((s) => {
+      const noI18n = s.name === '__default__' ? '' : ' data-no-i18n';
+      return '<option value="' + esc(s.name) + '"' + (s.name === po.active ? ' selected' : '') + noI18n + '>' + esc(printSchemeLabel(s.name)) + '</option>';
+    }).join('');
     const body = '<div class="dlg-grid">'
       + '<label>非打印对象·输出</label><div class="inline"><label><input type="checkbox" id="soOutput"' + (st.outputNoPrint ? ' checked' : '') + '> 输出非打印对象（打印 / 导出时包含勾选了“不打印输出”的对象）</label></div>'
       + '<label>非打印对象·选择</label><div class="inline"><label><input type="checkbox" id="soSkip"' + (st.skipNoPrintSelect ? ' checked' : '') + '> 不选中非打印对象（单击、框选、全选与 Tab 循环均跳过）</label></div>'
       + '<label>新建对象</label><div class="inline"><label><input type="checkbox" id="soAutoProps"' + (st.autoProps ? ' checked' : '') + '> 新建对象后自动打开属性页</label></div>'
-      + '</div><div class="ap-h" style="margin-top:14px">Windows 文件关联（.lsdx）</div>'
+      + '</div><div class="ap-h" style="margin-top:14px">打印校准偏移（仅系统打印）</div>'
+      + '<div class="cal-grid">'
+      + '<label>校准方案</label><select id="soOffsetScheme">' + schemeOpts() + '</select>'
+      + '<label>方案名称</label><input type="text" id="soOffsetName" maxlength="40">'
+      + '<label>X 偏移 (mm)</label><input type="number" id="soOffsetX" step="0.1" min="-30" max="30">'
+      + '<label>Y 偏移 (mm)</label><input type="number" id="soOffsetY" step="0.1" min="-30" max="30">'
+      + '</div>'
+      + '<div class="inline" style="gap:8px;margin-top:8px"><button class="btn" id="soOffsetAdd" type="button">新建方案</button><button class="btn" id="soOffsetSave" type="button">保存当前方案</button><button class="btn danger" id="soOffsetDel" type="button">删除方案</button></div>'
+      + '<div class="dlg-tip">正数向右/向下偏移，负数向左/向上偏移。偏移只作用于“打印 / 批量打印”，不改变模板，也不影响 PNG / PDF 导出。</div>'
+      + '<div class="ap-h" style="margin-top:14px">Windows 文件关联（.lsdx）</div>'
       + '<div class="inline" style="gap:10px;align-items:center"><button class="btn" id="assocBtn" type="button">将 .lsdx 关联到 labeltest</button><span id="assocStatus" class="dlg-tip" style="margin:0">正在检测…</span></div>'
       + '<div class="dlg-tip">仅写入当前用户注册表 HKCU，双击 .lsdx 用本软件打开；不修改系统级关联，也不抢占 .xml 默认程序。</div>'
       + '<div class="dlg-tip">对标 LabelShop 标签格式设置·常规中的“输出非打印对象 / 不选中非打印对象 / 新建对象后自动打开属性页”。选项保存在本机，不写入模板文件。</div>';
     openModal({
-      title: '系统选项', bodyHtml: body, width: 580,
+      title: '系统选项', bodyHtml: body, width: 620,
       onReady: () => {
+        const schemeSel = $('soOffsetScheme'), nameIn = $('soOffsetName'), xIn = $('soOffsetX'), yIn = $('soOffsetY');
+        if (schemeSel && nameIn && xIn && yIn) {
+          const findScheme = (name) => po.schemes.find((s) => s.name === name) || po.schemes[0];
+          const loadSchemeInputs = (name) => {
+            const s = findScheme(name);
+            nameIn.value = printSchemeLabel(s.name); xIn.value = s.x; yIn.value = s.y;
+          };
+          const readInputs = () => {
+            const rawName = String(nameIn.value || '').trim().slice(0, 40);
+            const isDefaultLabel = rawName === '默认' || rawName === 'Default';
+            return {
+              name: rawName,
+              internalName: (po.active === '__default__' && isDefaultLabel) ? '__default__' : rawName,
+              x: clamp(Number(xIn.value) || 0, -30, 30),
+              y: clamp(Number(yIn.value) || 0, -30, 30)
+            };
+          };
+          const rerenderSchemes = (activeName) => {
+            po.active = activeName;
+            schemeSel.innerHTML = schemeOpts();
+            loadSchemeInputs(activeName);
+          };
+          loadSchemeInputs(po.active);
+          schemeSel.addEventListener('change', () => { po.active = schemeSel.value; loadSchemeInputs(po.active); });
+          const addBtn = $('soOffsetAdd');
+          if (addBtn) addBtn.addEventListener('click', () => {
+            const cur = readInputs();
+            let base = cur.internalName && cur.internalName !== '__default__' ? cur.internalName : (currentLang() === 'en' ? 'Calibration' : '校准方案');
+            let name = base, n = 2;
+            while (po.schemes.some((s) => s.name === name)) name = base + ' (' + (n++) + ')';
+            po.schemes.push({ name: name, x: cur.x, y: cur.y });
+            po.active = name;
+            rerenderSchemes(name);
+            toast('已新建打印校准方案：' + printSchemeLabel(name));
+          });
+          const saveBtn = $('soOffsetSave');
+          if (saveBtn) saveBtn.addEventListener('click', () => {
+            const cur = readInputs();
+            if (!cur.internalName) { toast('方案名称不能为空', true); return; }
+            const oldName = po.active;
+            if (cur.internalName !== oldName && po.schemes.some((s) => s.name === cur.internalName)) { toast('方案名称已存在', true); return; }
+            const s = findScheme(oldName);
+            s.name = cur.internalName; s.x = cur.x; s.y = cur.y;
+            po.active = s.name;
+            rerenderSchemes(s.name);
+            toast('已保存打印校准方案：' + printSchemeLabel(s.name));
+          });
+          const delBtn = $('soOffsetDel');
+          if (delBtn) delBtn.addEventListener('click', () => {
+            if (po.schemes.length <= 1) { toast('至少保留一个校准方案', true); return; }
+            const idx = po.schemes.findIndex((s) => s.name === po.active);
+            if (idx >= 0) po.schemes.splice(idx, 1);
+            const next = po.schemes[Math.max(0, idx - 1)] || po.schemes[0];
+            rerenderSchemes(next.name);
+            toast('已删除当前校准方案');
+          });
+          // “确定”时把当前输入写回当前方案，避免改了偏移但忘记点“保存当前方案”
+          po._capture = () => {
+            const cur = readInputs();
+            const s = findScheme(po.active);
+            if (cur.internalName && (cur.internalName === s.name || !po.schemes.some((it) => it.name === cur.internalName))) {
+              s.name = cur.internalName; s.x = cur.x; s.y = cur.y; po.active = cur.name ? cur.internalName : po.active;
+            } else { s.x = cur.x; s.y = cur.y; }
+          };
+        }
         const statusEl = $('assocStatus'), btn = $('assocBtn');
         if (!statusEl || !btn) return;
         const refreshAssoc = async () => {
@@ -2901,6 +3964,9 @@
             S.settings.outputNoPrint = $('soOutput').checked;
             S.settings.skipNoPrintSelect = $('soSkip').checked;
             S.settings.autoProps = $('soAutoProps').checked;
+            if (typeof po._capture === 'function') po._capture();
+            delete po._capture;
+            S.settings.printOffset = normalizePrintOffset(po);
             saveSettings();
             if (S.settings.skipNoPrintSelect) {
               S.selected = S.selected.filter((id) => { const el = S.doc.objById(id); return el && el.getAttribute('noprint') !== '1'; });
@@ -3057,12 +4123,14 @@
   function openAboutDialog() {
     const en = currentLang() === 'en';
     const body = en ? '<div style="line-height:1.9;min-width:340px">'
-      + '<div style="font-size:20px;font-weight:700">labeltest <span style="font-size:12px;font-weight:400;color:var(--text-dim)">Desktop v3.6.1</span></div>'
+      + '<div style="font-size:20px;font-weight:700">labeltest <span style="font-size:12px;font-weight:400;color:var(--text-dim)">Desktop v3.8.0</span></div>'
       + '<div>Label design and layout software (modeled on LabelShop 6.37 features)</div>'
       + '<div class="dlg-tip">· Standalone and offline: no account / no licensing / no network<br>'
       + '· Opens and saves LabelShop .lsdx templates (text, barcode, line, rectangle, ellipse, picture, multi-up imposition, rounded border)<br>'
-      + '· Built-in barcode engine: Code 128, Code 39, Code 93, Codabar, EAN-13, EAN-8, UPC-A, ITF-25, ITF-14, QR Code<br>'
-      + '· v3.6.1: Top menu bar and the Settings button/dialog title now show bilingual captions (e.g. 设置/Settings, 工具/Tools) in Chinese mode; English mode remains all English<br>'
+      + '· Built-in barcode engine: Code 128, Code 39, Code 93, Codabar, EAN-13, EAN-8, UPC-A, UPC-E, GS1-128, ITF-25, ITF-14, QR Code, Data Matrix, PDF417<br>'
+      + '· v3.8.0: Template library with 6 built-in templates and local My Templates (save / open / delete / search / category filter); new barcode symbologies UPC-E, GS1-128, Data Matrix and PDF417; print history (latest 20 jobs) with one-click reprint reusing the original template and batch data<br>'
+      + '· v3.7.0: Data-driven batch printing (CSV/TSV, field mapping, row/date/serial virtual columns, per-row copies, per-row preview), preflight checks (empty values, invalid barcodes, unmapped fields, out-of-bounds objects), named print calibration offsets (system print only), and .lsdx.data.json mapping files<br>'
+      + '· v3.6.1: Top menu bar and the Settings button/dialog title now show bilingual captions (Chinese plus English, e.g. Settings/Settings and Tools/Tools) in Chinese mode; English mode remains all English<br>'
       + '· v3.6.0: Added Interface Language in Settings — Simplified Chinese (default) or English. Switching applies immediately to menus, toolbar, panels, dialogs, context menus, prompts and native file dialogs, and is saved locally; defaults to Chinese on a fresh install<br>'
       + '· v3.5.2: Object centering (Center H / Center V) and Paper Position (Top / Left / Right / Bottom) now use the actual printed paper width and height: centering places objects at the paper center, docking aligns to paper edges, automatically accounting for page margins; supports multi-selection, rotated objects, undo/redo<br>'
       + '· v3.5.1: Fixed 1D barcodes and QR codes shifting 10 mm toward the top-left in the editor after the workspace extension; barcode modules now align with their object box and selection frame<br>'
@@ -3076,11 +4144,13 @@
       + '· Undo / Redo, align / distribute, group / lock, z-order, print preview, print, export PNG / PDF / barcode images<br>'
       + '· Built with Electron; all interface and rendering code is an original rewrite</div></div>'
       : '<div style="line-height:1.9;min-width:340px">'
-      + '<div style="font-size:20px;font-weight:700">labeltest <span style="font-size:12px;font-weight:400;color:var(--text-dim)">桌面版 v3.6.1</span></div>'
+      + '<div style="font-size:20px;font-weight:700">labeltest <span style="font-size:12px;font-weight:400;color:var(--text-dim)">桌面版 v3.8.0</span></div>'
       + '<div>标签设计排版软件（对标 LabelShop 6.37 功能）</div>'
       + '<div class="dlg-tip">· 单机离线运行，无账号 / 无授权 / 无联网<br>'
       + '· 支持打开 / 保存 LabelShop .lsdx 模板（文字、条码、直线、矩形、椭圆、图片、多联拼版、圆角外框）<br>'
-      + '· 内置条码引擎：Code 128、Code 39、Code 93、Codabar、EAN-13、EAN-8、UPC-A、ITF-25、ITF-14、QR Code<br>'
+      + '· 内置条码引擎：Code 128、Code 39、Code 93、Codabar、EAN-13、EAN-8、UPC-A、UPC-E、GS1-128、ITF-25、ITF-14、QR Code、Data Matrix、PDF417<br>'
+      + '· v3.8.0：新增模板库（6 个内置模板 + 本机“我的模板”，支持保存/打开/删除/搜索/分类筛选）；新增条码码制 UPC-E、GS1-128、Data Matrix、PDF417；新增打印历史（最近 20 次）与一键重打（复用原模板与批量数据）<br>'
+      + '· v3.7.0：新增数据驱动批量打印（CSV/TSV、字段映射、行号/日期/序列号虚拟列、每行份数、单行效果预览）；新增打印前检查（空值、非法条码、未映射字段、对象越界；错误阻断、警告可继续）；系统选项新增命名打印校准偏移（只影响系统打印，不影响 PNG/PDF）；支持 .lsdx.data.json 数据映射文件<br>'
       + '· v3.6.1：中文模式下顶部菜单栏与“设置”按钮/对话框标题改为中英双语显示（如 设置/Settings、工具/Tools）；英文模式保持全英文<br>'
       + '· v3.6.0：新增“界面语言”（设置 → 界面语言）——简体中文（默认）/ English。切换后菜单、工具栏、面板、对话框、右键菜单、提示与系统文件对话框立即切换为所选语言，并保存到本机；全新安装默认中文<br>'
       + '· v3.5.2：“对象居中（水平居中/垂直居中）”与“标签位置（顶部/左侧/右侧/底部）”改为以打印纸张实际宽高（paper width/height）为基准：居中=放到纸张中间，靠边=贴纸张四边；自动扣除 page 左右/上下边空，即使纸张与 page 推算尺寸不一致也不会偏；多选整体、旋转对象、撤销重做均支持；文件格式与打印导出不变<br>'
@@ -3632,6 +4702,9 @@
     COMMANDS, handleCommand, render, renderTabBar, scheduleRender, getRenderStats, refreshAll, fitView, setZoom, snapshot, commit, openPropsDialog, buildPrintHtml,
     eventToLabel, screenToUnits, sheetDims, WORK_PAD,
     openLabelFormatDialog, openSystemOptionsDialog, openAppearanceDialog, openStreamerDialog, buildStreamerDoc, saveSettings, applyAppearance,
+    openBatchDataDialog, collectDocIssues, collectBatchIssues, buildBatchPages, loadBatchSidecarForState, activePrintOffset, openCheckDialog, cmdPrintCheck,
+    openTemplateLibraryDialog, buildBuiltinTemplate, BUILTIN_TEMPLATES, buildBatchPagesFor,
+    recordPrintHistory, loadPrintHistory, clearPrintHistory, openPrintHistoryDialog, buildHistoryReprint, reprintHistory, currentDocThumb,
     applyLanguage, currentLang, displayDocName, openHelpDialog, openAboutDialog,
     setTheme, bgCarouselNext, handleDropFiles, openDroppedPaths, openFileByPath, openFilesAsTabs, activateTab, addTab, cmdNew, cmdClose,
     switchTabRelative, renderRecentMenu, toggleRecentMenu, loadRecent, rememberRecent, clearRecentList, lastDir, rememberLastDir,

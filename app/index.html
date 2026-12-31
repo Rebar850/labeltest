@@ -20,6 +20,9 @@
     </div>
     <div class="tb-group">
       <button class="tbtn" data-cmd="file.printPreview" title="打印预览">打印预览</button>
+      <button class="tbtn" data-cmd="tools.batch" title="批量数据与打印（CSV / TSV）">批量数据</button>
+      <button class="tbtn" data-cmd="tools.templates" title="模板库（内置模板 / 我的模板）">模板</button>
+      <button class="tbtn" data-cmd="tools.history" title="打印历史与重打">历史</button>
       <button class="tbtn" data-cmd="file.print" title="打印 (Ctrl+P)">打印</button>
       <button class="tbtn" data-cmd="file.exportPng" title="导出 PNG 图片">导出PNG</button>
     </div>
@@ -214,9 +217,11 @@
 <div id="toast" class="hidden"></div>
 
 <script src="../lib/vendor/qrcode.js"></script>
+<script src="../lib/vendor/bwip-js-min.js"></script>
 <script src="../lib/barcode.js"></script>
 <script src="../lib/lsdx.js"></script>
 <script src="../lib/render.js"></script>
+<script src="../lib/batch.js"></script>
 <script src="i18n.js"></script>
 <script src="editor.js"></script>
 </body>
