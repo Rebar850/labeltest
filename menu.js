@@ -131,6 +131,11 @@ function buildMenuTemplate(lang, opts) {
         { label: L('新建椭圆', 'New Ellipse'), click: send('tools.ellipse') },
         { label: L('新建图片...', 'New Picture...'), click: send('tools.picture') },
         { type: 'separator' },
+        { label: L('批量数据与打印...', 'Batch Data & Print...'), accelerator: 'CommandOrControl+Shift+B', click: send('tools.batch') },
+        { label: L('模板库...', 'Template Library...'), click: send('tools.templates') },
+        { label: L('打印历史与重打...', 'Print History & Reprint...'), click: send('tools.history') },
+        { label: L('打印前检查...', 'Preflight Check...'), accelerator: 'CommandOrControl+Shift+K', click: send('tools.printCheck') },
+        { type: 'separator' },
         { label: L('放大显示比例', 'Zoom In'), click: send('view.zoomIn') },
         { label: L('缩小显示比例', 'Zoom Out'), click: send('view.zoomOut') },
         { label: L('适合窗口', 'Fit Window'), click: send('view.fit') }

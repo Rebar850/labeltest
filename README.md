@@ -7,13 +7,13 @@
 
 一个面向 Windows 的本地单机标签设计排版软件，使用 Electron 构建。对标 LabelShop 6.37 的常用功能，兼容 `.lsdx`（XML）模板格式；全部代码为 clean-room 原创重写，**无账号、无联网、无授权模块**，解压即可离线使用。
 
-当前版本：**v3.6.1**
+当前版本：**v3.8.0**
 
 ## 下载安装
 
 前往 [GitHub Releases](https://github.com/Rebar850/labeltest/releases/latest) 下载最新版 Windows x64 压缩包：
 
-- `labeltest-desktop-v3.6.1-win64.zip`
+- `labeltest-desktop-<版本>-win64.zip`（例如 `labeltest-desktop-v3.8.0-win64.zip`）
 
 解压后双击 `labeltest-win32-x64\labeltest.exe` 启动。软件未签名，首次运行如果 Windows SmartScreen 提示，请选择“更多信息 → 仍要运行”。软件完全离线，不访问网络。
 
@@ -22,7 +22,7 @@
 ### 对象与排版
 
 - **文字**：单行 / 多行、水平与垂直对齐、字体、字号、粗体 / 斜体 / 下划线 / 删除线、文字颜色、旋转、字符模板、绑定数据变量。
-- **条码**：Code 128、Code 39、Code 93、Codabar、EAN-13、EAN-8、UPC-A、ITF-25、ITF-14、QR Code；支持 X 尺寸、条宽比、码高、可读字符、字符模板与颜色设置。
+- **条码**：Code 128、Code 39、Code 93、Codabar、EAN-13、EAN-8、UPC-A、UPC-E、GS1-128、ITF-25、ITF-14、QR Code、Data Matrix、PDF417；支持 X 尺寸、条宽比、码高、可读字符、字符模板与颜色设置。
 - **图形**：直线、矩形、椭圆、图片（PNG / JPG / GIF / WebP / BMP）。
 - **布局**：左 / 右 / 顶 / 底对齐、水平 / 垂直居中、纸张四边靠齐、等宽 / 等高、水平 / 垂直分布、旋转、组合、锁定、层次调整、0.1mm 网格吸附。
 - **标签与纸张**：标签尺寸、行列拼版、间距、边空、圆角外框、打印纸张设置、多联拼版；对象居中与靠边按实际打印纸张尺寸计算。
@@ -34,6 +34,11 @@
 - 支持把 `.lsdx` / `.xml` 标签文件直接拖进窗口打开，支持拖入图片到画布。
 - 多标签页、最近文件、自动保存与异常退出后的崩溃恢复。
 - 打印预览、系统打印、导出 PNG（300dpi）、导出 PDF、导出条码图片。
+- **模板库**：内置 6 个常用模板（产品 50×30、物流发货 100×100、价格 40×20、货位 70×30、姓名贴 60×20、二维码 40×40），支持分类筛选与搜索；可把当前标签保存到本机“我的模板”，随时打开或删除。
+- **打印历史与重打**：本机保留最近 20 次打印记录（缩略图、时间、页数、尺寸），可一键重打并复用当时的模板与批量数据。
+- **批量数据打印**：导入 CSV / TSV / TXT 数据文件，自动识别分隔符与 UTF-8 / GBK 编码，支持字段映射、行号 / 日期 / 序列号虚拟列、每行份数 / 份数列、前 8 行数据表、当前行效果预览与一次合并批量打印；可把字段映射保存为 `.lsdx.data.json`，再次导入同表头数据时自动复用。
+- **打印前检查**：打印、打印预览与导出 PDF 前自动检查对象越界、空文字、空条码、非法条码、未映射字段与非法份数；错误会阻断并列出明细，仅警告时可确认继续。
+- **打印校准偏移**：在系统选项中维护多个命名校准方案（X / Y 偏移，±30 mm，精度 0.1 mm），仅作用于系统打印与批量打印，不影响 PNG 与 PDF 导出。
 - 支持将 `.lsdx` 关联到当前 Windows 用户（不写系统级注册表）。
 
 ### 界面与语言
@@ -82,9 +87,11 @@ npm run pack
 npx electron test/smoke.js
 npx electron test/features.js
 npx electron test/v34.js
+npx electron test/v37.js
+npx electron test/v38.js
 ```
 
-其余回归测试位于 `test/`，包括 `rotate.js` 与 `v21.js` ~ `v34.js`，可按需逐个运行。`test/fixtures/` 中提供了自包含的 `.lsdx` 示例文件。
+其余回归测试位于 `test/`，包括 `rotate.js` 与 `v21.js` ~ `v38.js`，可按需逐个运行。`test/fixtures/` 中提供了自包含的 `.lsdx` 示例文件。
 
 ## 项目结构
 
@@ -98,6 +105,8 @@ labeltest/
 │  └─ style.css
 ├─ lib/                     # 条码、lsdx 解析/序列化、渲染等核心模块
 │  ├─ vendor/qrcode.js
+│  ├─ vendor/bwip-js-min.js # 扩展条码（UPC-E / GS1-128 / Data Matrix / PDF417）
+│  ├─ batch.js              # 批量数据解析、虚拟列与字段映射
 │  ├─ barcode.js
 │  ├─ lsdx.js
 │  └─ render.js

@@ -13,6 +13,7 @@ contextBridge.exposeInMainWorld('lt', {
   saveDialog: (opts) => ipcRenderer.invoke('dialog:save', opts),
   openDirDialog: (opts) => ipcRenderer.invoke('dialog:openDir', opts),
   readFile: (p) => ipcRenderer.invoke('fs:read', p),
+  readFileBase64: (p) => ipcRenderer.invoke('fs:readBase64', p),
   writeFile: (p, c) => ipcRenderer.invoke('fs:write', p, c),
   writeBuffer: (p, b64) => ipcRenderer.invoke('fs:writeBuffer', p, b64),
   exportPdf: (o) => ipcRenderer.invoke('export:pdf', o),
@@ -28,6 +29,10 @@ contextBridge.exposeInMainWorld('lt', {
   autosaveWrite: (data) => ipcRenderer.invoke('autosave:write', data).catch(() => ({ ok: false, disabled: true })),
   autosaveRead: () => ipcRenderer.invoke('autosave:read').catch(() => null),
   autosaveClear: () => ipcRenderer.invoke('autosave:clear').catch(() => ({ ok: false })),
+  listTemplates: () => ipcRenderer.invoke('templates:list'),
+  readTemplate: (fileName) => ipcRenderer.invoke('templates:read', fileName),
+  saveTemplate: (o) => ipcRenderer.invoke('templates:save', o),
+  deleteTemplate: (fileName) => ipcRenderer.invoke('templates:delete', fileName),
   assocStatus: () => ipcRenderer.invoke('assoc:status').catch(() => ({ supported: false })),
   assocRegister: () => ipcRenderer.invoke('assoc:register').catch((e) => ({ ok: false, error: String(e && e.message || e) }))
 });

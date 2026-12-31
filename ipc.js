@@ -1,7 +1,7 @@
 /*
  * labeltest — 与编辑器页面交互的 IPC 通道（主窗口与测试进程共用）
  */
-const { ipcMain, dialog, shell, BrowserWindow } = require('electron');
+const { app, ipcMain, dialog, shell, BrowserWindow } = require('electron');
 const fs = require('fs');
 const path = require('path');
 const { spawnSync } = require('child_process');
@@ -27,6 +27,8 @@ function registerIpc(opts) {
     'PDF 文档': 'PDF Document',
     'LabelShop 模板 (*.lsdx)': 'LabelShop Template (*.lsdx)',
     'XML 文件': 'XML Files',
+    'CSV / TSV 数据文件 (*.csv, *.tsv, *.txt)': 'CSV / TSV Data Files (*.csv, *.tsv, *.txt)',
+    '导入批量数据': 'Import Batch Data',
     '所有文件': 'All Files'
   };
   function localizeDialog(o) {
@@ -55,7 +57,13 @@ function registerIpc(opts) {
 
   ipcMain.handle('dialog:open', async (e, o) => {
     const win = getWin();
-    const dopt = en() ? {
+    // 指定 filters/title 时走通用文件选择（批量 CSV/TSV 等）；否则保持原有标签模板选择行为
+    const custom = !!(o && Array.isArray(o.filters));
+    const dopt = custom ? {
+      title: (o && o.title) || (en() ? 'Open File' : '打开文件'),
+      properties: (o && o.multi === false) ? ['openFile'] : ['openFile', 'multiSelections'],
+      filters: o.filters
+    } : (en() ? {
       title: 'Open Label Template',
       properties: ['openFile', 'multiSelections'],
       filters: [
@@ -71,9 +79,10 @@ function registerIpc(opts) {
         { name: 'XML 文件', extensions: ['xml'] },
         { name: '所有文件', extensions: ['*'] }
       ]
-    };
+    });
     if (o && o.defaultPath) dopt.defaultPath = o.defaultPath;
-    const r = await dialog.showOpenDialog(win || undefined, dopt);
+    const localized = localizeDialog(dopt);
+    const r = await dialog.showOpenDialog(win || undefined, localized);
     return r.canceled ? [] : r.filePaths;
   });
   ipcMain.handle('dialog:save', async (e, o) => {
@@ -90,6 +99,10 @@ function registerIpc(opts) {
   });
   ipcMain.handle('fs:read', async (e, p) => {
     try { return { ok: true, data: fs.readFileSync(p, 'utf8') }; }
+    catch (err) { return { ok: false, error: err.message }; }
+  });
+  ipcMain.handle('fs:readBase64', async (e, p) => {
+    try { return { ok: true, data: fs.readFileSync(p).toString('base64') }; }
     catch (err) { return { ok: false, error: err.message }; }
   });
   ipcMain.handle('fs:write', async (e, p, content) => {
@@ -227,6 +240,62 @@ function registerIpc(opts) {
     }
     const st = assocStatusObj();
     return { ok: !!st.registered, status: st, error: st.registered ? '' : (en() ? 'Verification failed after writing' : '写入后校验失败') };
+  });
+
+  // v3.8.0 模板库：用户模板保存在本机 userData/templates
+  let templateDir = opts.templateDir || null;
+  if (!templateDir) {
+    try { templateDir = path.join(app.getPath('userData'), 'templates'); }
+    catch (_) { templateDir = path.join(process.cwd(), 'templates'); }
+  }
+  function ensureTemplateDir() { try { fs.mkdirSync(templateDir, { recursive: true }); } catch (_) {} }
+  function safeTemplateName(name) {
+    let s = String(name == null ? '' : name).replace(/\.lsdx$/i, '').replace(/[\\/:*?"<>|]/g, '_').replace(/[\x00-\x1f]/g, '').trim().slice(0, 60);
+    if (!s || s === '.' || s === '..') s = en() ? 'My Template' : '我的模板';
+    return s;
+  }
+  ipcMain.handle('templates:list', async () => {
+    ensureTemplateDir();
+    try {
+      const names = fs.readdirSync(templateDir).filter((f) => /\.lsdx$/i.test(f));
+      const list = names.map((f) => {
+        const st = fs.statSync(path.join(templateDir, f));
+        return { fileName: f, name: f.replace(/\.lsdx$/i, ''), updatedAt: st.mtimeMs, size: st.size };
+      });
+      list.sort((a, b) => b.updatedAt - a.updatedAt);
+      return { ok: true, list };
+    } catch (err) { return { ok: false, error: err.message, list: [] }; }
+  });
+  ipcMain.handle('templates:read', async (e, fileName) => {
+    const safe = path.basename(String(fileName || ''));
+    if (!/\.lsdx$/i.test(safe)) return { ok: false, error: 'invalid template file' };
+    try {
+      const full = path.resolve(path.join(templateDir, safe));
+      if (path.dirname(full) !== path.resolve(templateDir)) return { ok: false, error: 'invalid template path' };
+      return { ok: true, data: fs.readFileSync(full, 'utf8') };
+    } catch (err) { return { ok: false, error: err.message }; }
+  });
+  ipcMain.handle('templates:save', async (e, o) => {
+    ensureTemplateDir();
+    try {
+      const xml = String((o && o.xml) || '');
+      if (!xml.trim()) return { ok: false, error: en() ? 'Template content is empty' : '模板内容为空' };
+      const base = safeTemplateName(o && o.name);
+      let fileName = base + '.lsdx', n = 2;
+      while (fs.existsSync(path.join(templateDir, fileName))) fileName = base + ' (' + (n++) + ').lsdx';
+      fs.writeFileSync(path.join(templateDir, fileName), xml, 'utf8');
+      return { ok: true, fileName, name: fileName.replace(/\.lsdx$/i, '') };
+    } catch (err) { return { ok: false, error: err.message }; }
+  });
+  ipcMain.handle('templates:delete', async (e, fileName) => {
+    const safe = path.basename(String(fileName || ''));
+    if (!/\.lsdx$/i.test(safe)) return { ok: false, error: 'invalid template file' };
+    try {
+      const full = path.resolve(path.join(templateDir, safe));
+      if (path.dirname(full) !== path.resolve(templateDir)) return { ok: false, error: 'invalid template path' };
+      if (fs.existsSync(full)) fs.unlinkSync(full);
+      return { ok: true };
+    } catch (err) { return { ok: false, error: err.message }; }
   });
 
   return { setLaunchFile: (p) => { launchFile = p; } };

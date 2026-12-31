@@ -1,7 +1,7 @@
 {
   "name": "labeltest",
   "productName": "labeltest",
-  "version": "3.6.1",
+  "version": "3.8.0",
   "description": "labeltest — 本地单机标签编辑软件（LabelShop .lsdx 兼容，clean-room 重写）",
   "main": "main.js",
   "author": "Rebar850",

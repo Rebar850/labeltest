@@ -4,17 +4,17 @@
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Platform: Windows](https://img.shields.io/badge/Platform-Windows%2010%2F11%20x64-0078D6.svg)](#installation)
-[![Version](https://img.shields.io/badge/Version-3.6.1-blue.svg)](https://github.com/Rebar850/labeltest/releases/latest)
+[![Version](https://img.shields.io/badge/Version-3.8.0-blue.svg)](https://github.com/Rebar850/labeltest/releases/latest)
 
 labeltest is a local, offline label design and layout application for Windows, built with Electron. It recreates the everyday workflow of LabelShop 6.37 and is compatible with the `.lsdx` (XML) label template format. The project is a clean-room implementation: **no account, no network access, and no licensing module** — unzip it and use it offline.
 
-Current version: **v3.6.1**
+Current version: **v3.8.0**
 
 ## Installation
 
 Download the latest Windows x64 archive from [GitHub Releases](https://github.com/Rebar850/labeltest/releases/latest):
 
-- `labeltest-desktop-v3.6.1-win64.zip`
+- `labeltest-desktop-<version>-win64.zip` (for example, `labeltest-desktop-v3.8.0-win64.zip`)
 
 Extract the archive and run `labeltest-win32-x64\labeltest.exe`. The application is unsigned. If Windows SmartScreen appears on first launch, choose **More info → Run anyway**. The application is fully offline and does not access the network.
 
@@ -23,7 +23,7 @@ Extract the archive and run `labeltest-win32-x64\labeltest.exe`. The application
 ### Objects and Layout
 
 - **Text**: single-line and multi-line text, horizontal and vertical alignment, font family, font size, bold / italic / underline / strikethrough, text color, rotation, character templates, and data-variable binding.
-- **Barcodes**: Code 128, Code 39, Code 93, Codabar, EAN-13, EAN-8, UPC-A, ITF-25, ITF-14, and QR Code; configurable X-dimension, bar width ratio, bar height, human-readable text, character templates, and colors.
+- **Barcodes**: Code 128, Code 39, Code 93, Codabar, EAN-13, EAN-8, UPC-A, UPC-E, GS1-128, ITF-25, ITF-14, QR Code, Data Matrix, and PDF417; configurable X-dimension, bar width ratio, bar height, human-readable text, character templates, and colors.
 - **Shapes and images**: lines, rectangles, ellipses, and images (PNG / JPG / GIF / WebP / BMP).
 - **Layout tools**: align left / right / top / bottom, center horizontally / vertically, snap to all four paper edges, equal width / height, distribute horizontally / vertically, rotate, group, lock, z-order controls, and 0.1 mm grid snapping.
 - **Labels and paper**: label dimensions, row and column layouts, gaps, margins, rounded outer border, print paper settings, and multi-up layouts; centering and edge alignment are calculated against the actual print paper dimensions.
@@ -35,6 +35,11 @@ Extract the archive and run `labeltest-win32-x64\labeltest.exe`. The application
 - Drag `.lsdx` / `.xml` label files directly into the window to open them, and drag images onto the canvas.
 - Multiple document tabs, recent files, autosave, and crash recovery after an unexpected exit.
 - Print preview, system printing, PNG export (300 dpi), PDF export, and barcode image export.
+- **Template library**: 6 built-in templates (Product 50×30, Shipping 100×100, Price 40×20, Shelf Location 70×30, Name Badge 60×20, QR Code 40×40) with category filters and search; save the current label to local My Templates, then open or delete it later.
+- **Print history and reprint**: keeps the latest 20 print jobs locally (thumbnail, time, page count, size); one-click reprint reuses the original template and batch data.
+- **Batch data printing**: import CSV / TSV / TXT files with automatic delimiter detection and UTF-8 / GBK decoding; field mapping, row / date / serial virtual columns, per-row copies or a copies column, an 8-row data table, current-row preview, and one combined batch print job; field mappings can be saved to `.lsdx.data.json` and reused when importing data with the same headers.
+- **Preflight checks**: before printing, print preview, and PDF export, check out-of-bounds objects, empty text, empty or invalid barcodes, unmapped fields, and invalid copy counts; errors block output with a detailed list, while warnings can be continued past after confirmation.
+- **Print calibration offsets**: maintain named calibration profiles (X / Y offset, ±30 mm, 0.1 mm precision) in System Options, applied to system printing and batch printing only; PNG and PDF export are unaffected.
 - Associate `.lsdx` files with the current Windows user (no system-wide registry changes).
 
 ### Interface and Languages
@@ -83,9 +88,11 @@ The tests run through Electron. Each test file launches its own window; some tes
 npx electron test/smoke.js
 npx electron test/features.js
 npx electron test/v34.js
+npx electron test/v37.js
+npx electron test/v38.js
 ```
 
-Additional regression tests live in `test/`, including `rotate.js` and `v21.js` through `v34.js`, and can be run individually as needed. Self-contained `.lsdx` sample files are provided in `test/fixtures/`.
+Additional regression tests live in `test/`, including `rotate.js` and `v21.js` through `v38.js`, and can be run individually as needed. Self-contained `.lsdx` sample files are provided in `test/fixtures/`.
 
 ## Project Structure
 
@@ -99,6 +106,8 @@ labeltest/
 │  └─ style.css
 ├─ lib/                     # Barcode, .lsdx parser/serializer, rendering modules
 │  ├─ vendor/qrcode.js
+│  ├─ vendor/bwip-js-min.js # Extended barcodes (UPC-E / GS1-128 / Data Matrix / PDF417)
+│  ├─ batch.js              # Batch data parser, virtual columns, field mapping
 │  ├─ barcode.js
 │  ├─ lsdx.js
 │  └─ render.js

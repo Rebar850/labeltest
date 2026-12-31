@@ -6,6 +6,7 @@
 |---|---|---|
 | Electron | Windows 桌面运行时（内含 Chromium、Node.js 等组件） | MIT；随包附带 `LICENSE` / `LICENSES.chromium.html` |
 | qrcode-generator | QR 二维码编码 | MIT |
+| bwip-js | 扩展一维 / 二维条码编码（UPC-E、GS1-128、Data Matrix、PDF417，浏览器单文件版） | MIT；许可证文件见 `lib/vendor/bwip-js.LICENSE*` |
 | jsqr | QR 二维码解码（仅测试） | Apache-2.0 |
 | pngjs | PNG 图像处理（仅测试） | MIT |
 | @electron/packager | Windows 打包工具（仅开发） | BSD-2-Clause |
