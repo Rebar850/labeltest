@@ -1,5 +1,7 @@
 # labeltest
 
+**简体中文** | [English](README_EN.md)
+
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Platform: Windows](https://img.shields.io/badge/Platform-Windows%2010%2F11%20x64-0078D6.svg)](#下载安装)
 
@@ -109,7 +111,8 @@ labeltest/
 ├─ package-lock.json
 ├─ LICENSE
 ├─ THIRD-PARTY-NOTICES.md
-└─ README.md
+├─ README.md                # 简体中文说明
+└─ README_EN.md             # English README
 ```
 
 ## 兼容性与合规声明
