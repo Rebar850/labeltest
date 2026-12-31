@@ -122,6 +122,10 @@ labeltest/
 - 界面内置的二次元背景图由项目作者使用生成式工具制作，仅用于界面装饰，不会进入标签画布、打印或导出内容。
 - 项目使用的第三方开源组件及许可证说明见 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)。
 
+## 开发说明
+
+本项目主要代码由 **DeepSeek v4.1 Flash 1214** 编写。
+
 ## 许可证
 
 本项目基于 [MIT License](LICENSE) 开源，Copyright (c) 2026 Rebar850。

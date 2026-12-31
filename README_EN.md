@@ -123,6 +123,10 @@ labeltest/
 - The bundled anime-style background images were created by the project author using generative tools. They are used for interface decoration only and are never included in the label canvas, printing, or exported output.
 - Third-party open-source components and their licenses are listed in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
 
+## Development Note
+
+The majority of the code in this project was written by **DeepSeek v4.1 Flash 1214**.
+
 ## License
 
 Licensed under the [MIT License](LICENSE). Copyright (c) 2026 Rebar850.
